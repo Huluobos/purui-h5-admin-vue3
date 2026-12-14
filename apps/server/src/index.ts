@@ -5,14 +5,15 @@ import { logger } from './utils/logger'
 
 /**
  * 接口服务入口
- * - 启动后监听 PORT，由 Nginx 反向代理 /api 前缀的请求；
+ * - 启动后监听 HOST:PORT（默认 127.0.0.1:8080），由 Nginx 反向代理 /api 前缀的请求；
  * - 收到 SIGTERM / SIGINT 时先停止接收新请求，再关闭数据库连接池。
  */
 const app = createApp()
 
-const server = app.listen(env.port, () => {
+const server = app.listen(env.port, env.host, () => {
   logger.info(
     {
+      host: env.host,
       port: env.port,
       nodeEnv: env.nodeEnv,
       timezone: env.appTimezone,

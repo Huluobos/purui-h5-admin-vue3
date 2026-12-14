@@ -15,6 +15,15 @@
 const BASE_URL = process.env.VERIFY_BASE_URL ?? 'http://127.0.0.1:8080'
 const DEFAULT_TREND_DAYS = 14
 
+/**
+ * 验证使用的后台账号
+ * 默认沿用 seed 的演示密码；生产环境通过环境变量注入真实密码，避免把密码写进仓库。
+ */
+const ADMIN_USERNAME = process.env.VERIFY_ADMIN_USERNAME ?? 'admin'
+const ADMIN_PASSWORD = process.env.VERIFY_ADMIN_PASSWORD ?? 'admin123'
+const VIEWER_USERNAME = process.env.VERIFY_VIEWER_USERNAME ?? 'viewer'
+const VIEWER_PASSWORD = process.env.VERIFY_VIEWER_PASSWORD ?? 'viewer123'
+
 /** 统一响应体 */
 interface ApiEnvelope<T> {
   code: number
@@ -234,7 +243,7 @@ async function main(): Promise<void> {
   // ---------------------------------------------------------------- 6. 登录与鉴权
   const adminLogin = await call<LoginResult>('/admin/auth/login', {
     method: 'POST',
-    body: { username: 'admin', password: 'admin123' }
+    body: { username: ADMIN_USERNAME, password: ADMIN_PASSWORD }
   })
   const adminToken = adminLogin.body.data?.token ?? ''
   check(
@@ -245,7 +254,7 @@ async function main(): Promise<void> {
 
   const viewerLogin = await call<LoginResult>('/admin/auth/login', {
     method: 'POST',
-    body: { username: 'viewer', password: 'viewer123' }
+    body: { username: VIEWER_USERNAME, password: VIEWER_PASSWORD }
   })
   const viewerToken = viewerLogin.body.data?.token ?? ''
   check(
@@ -256,7 +265,7 @@ async function main(): Promise<void> {
 
   const wrongPassword = await call('/admin/auth/login', {
     method: 'POST',
-    body: { username: 'admin', password: 'wrong-password' }
+    body: { username: ADMIN_USERNAME, password: 'wrong-password' }
   })
   check(
     '密码错误返回 40102',
@@ -274,7 +283,7 @@ async function main(): Promise<void> {
   const profile = await call<LoginResult['user']>('/admin/auth/profile', { token: adminToken })
   check(
     '携带令牌可获取当前登录用户',
-    profile.body.code === 0 && profile.body.data?.username === 'admin',
+    profile.body.code === 0 && profile.body.data?.username === ADMIN_USERNAME,
     profile.body
   )
 

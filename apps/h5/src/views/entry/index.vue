@@ -101,8 +101,6 @@ async function handleSubmit(): Promise<void> {
 
 <template>
   <div class="entry-page">
-    <van-nav-bar title="填写个人信息" left-arrow @click-left="router.replace('/')" />
-
     <div class="page">
       <!-- 页面头部：品牌 logo -->
       <div class="card header-card">

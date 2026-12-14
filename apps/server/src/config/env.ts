@@ -12,6 +12,8 @@ const booleanFromString = z.enum(['true', 'false']).transform((value) => value =
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  // 监听地址：默认仅本机，生产由 Nginx 反向代理对外，避免接口端口直接暴露公网
+  HOST: z.string().min(1).default('127.0.0.1'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   TRUST_PROXY: z.string().default('1'),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL 未配置'),
@@ -76,6 +78,7 @@ function parseCorsOrigins(value: string): string[] {
 
 export const env = {
   nodeEnv: raw.NODE_ENV,
+  host: raw.HOST,
   port: raw.PORT,
   trustProxy: parseTrustProxy(raw.TRUST_PROXY),
   databaseUrl: raw.DATABASE_URL,
