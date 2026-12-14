@@ -15,7 +15,8 @@ const FIELD_LABELS: Record<string, string> = {
   channel: '来源渠道',
   scene: '场景值',
   requestId: '请求幂等键',
-  agreePolicy: '个人信息处理规则同意标记',
+  // 该字段的校验提示本身已是完整中文句子，不再拼接字段名
+  agreePolicy: '',
   page: '页码',
   pageSize: '每页条数',
   keyword: '关键词',
