@@ -1,0 +1,40 @@
+{
+  "name": "purui-admin-project2",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "项目2：个人信息采集数据后台管理系统（Vue3 + TypeScript + Vite + Element Plus）",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "build:only": "vite build",
+    "preview": "vite preview --host",
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "keywords": [
+    "admin",
+    "vue3",
+    "typescript",
+    "vite",
+    "element-plus"
+  ],
+  "author": "",
+  "license": "UNLICENSED",
+  "packageManager": "pnpm@10.10.0",
+  "dependencies": {
+    "@element-plus/icons-vue": "^2.3.2",
+    "axios": "^1.22.0",
+    "element-plus": "^2.14.9",
+    "pinia": "^4.1.0",
+    "vue": "^3.5.47",
+    "vue-router": "^5.7.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2",
+    "vite-plugin-compression2": "^2.5.4",
+    "vue-tsc": "^3.4.1"
+  }
+}

@@ -1,0 +1,163 @@
+/**
+ * 全局样式
+ * - 主题色与项目1（#1989fa）保持一致，两个子项目视觉统一；
+ * - 通过覆盖 Element Plus 的 CSS 变量实现换肤，不侵入组件内部样式；
+ * - 仅保留后台管理系统常用的通用布局类，页面级样式写在各自 SFC 中。
+ */
+
+:root {
+  /* Element Plus 主题变量覆盖 */
+  --el-color-primary: #1989fa;
+  --el-color-primary-light-3: #56a8fb;
+  --el-color-primary-light-5: #8cc4fc;
+  --el-color-primary-light-7: #bfddfe;
+  --el-color-primary-light-8: #d5e8fe;
+  --el-color-primary-light-9: #eaf3ff;
+  --el-color-primary-dark-2: #1470d0;
+  --el-border-radius-base: 8px;
+  --el-font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue',
+    Arial, sans-serif;
+
+  /* 后台自定义变量 */
+  --app-aside-bg: #1f2733;
+  --app-aside-bg-deep: #171d26;
+  --app-content-bg: #f0f2f5;
+  --app-panel-bg: #ffffff;
+  --app-text: #1f2329;
+  --app-text-secondary: #646a73;
+  --app-border: #e6e8eb;
+  --app-shadow: 0 1px 3px rgba(16, 24, 40, 0.06);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--el-font-family);
+  font-size: 14px;
+  color: var(--app-text);
+  background-color: var(--app-content-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 滚动条：后台列表较长，统一成细滚动条更清爽 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: #c9ced6;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-track {
+  background-color: transparent;
+}
+
+/* 页面容器：限制最大宽度，超宽屏下内容不会过度拉伸 */
+.page-wrap {
+  max-width: 1440px;
+  margin: 0 auto;
+}
+
+/* 页头：标题 + 描述 + 右侧操作区 */
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.page-head__left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.page-head__title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.page-head__desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--app-text-secondary);
+}
+
+.page-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* 通用卡片面板 */
+.panel {
+  padding: 18px 20px;
+  margin-bottom: 16px;
+  background-color: var(--app-panel-bg);
+  border: 1px solid var(--app-border);
+  border-radius: 12px;
+  box-shadow: var(--app-shadow);
+}
+
+.panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.panel__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.panel__desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--app-text-secondary);
+}
+
+/* 等宽字体：记录 ID、幂等键等需要逐字核对的字段 */
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+/* 表格表头统一浅灰底，提升可读性 */
+.el-table th.el-table__cell {
+  background-color: #f7f8fa !important;
+  color: #4e5969;
+  font-weight: 600;
+}
+
+/* 窄屏下页头改为纵向排列，避免操作按钮被挤压 */
+@media (max-width: 900px) {
+  .page-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .page-head__actions {
+    justify-content: flex-end;
+  }
+}

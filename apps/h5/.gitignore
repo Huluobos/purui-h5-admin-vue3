@@ -1,0 +1,10 @@
+# 项目1：手机端 H5
+node_modules
+dist
+dist-ssr
+*.local
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.log

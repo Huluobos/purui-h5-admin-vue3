@@ -1,0 +1,69 @@
+import cors, { type CorsOptions } from 'cors'
+import express, { type Express } from 'express'
+import { env } from './config/env'
+import { errorHandler, notFoundHandler } from './middleware/error-handler'
+import { requestLogger } from './middleware/request-logger'
+import adminAuthRouter from './routes/admin-auth.routes'
+import adminStatsRouter from './routes/admin-stats.routes'
+import adminSubmissionsRouter from './routes/admin-submissions.routes'
+import entryRouter from './routes/entry.routes'
+import { ApiError, ErrorCode } from './utils/errors'
+import { sendSuccess } from './utils/response'
+
+/**
+ * 跨域配置
+ * 生产环境建议两个前端与接口同域反向代理（不产生跨域）；
+ * 需要跨域时通过 CORS_ORIGINS 配置来源白名单，留空表示不限制来源。
+ */
+const corsOptions: CorsOptions = {
+  origin(origin, callback) {
+    if (!origin || env.corsOrigins.length === 0) {
+      callback(null, true)
+      return
+    }
+    if (env.corsOrigins.includes(origin)) {
+      callback(null, true)
+      return
+    }
+    callback(new ApiError(ErrorCode.FORBIDDEN, '该来源未被允许跨域访问'))
+  },
+  methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
+  // 导出接口需要前端读取文件名，登录失效需要读取响应头
+  exposedHeaders: ['Content-Disposition', 'X-Request-Id'],
+  maxAge: 600
+}
+
+/**
+ * 组装 Express 应用
+ * 路由按前端实际调用的路径挂载，Nginx 只负责去掉 /api 前缀。
+ */
+export function createApp(): Express {
+  const app = express()
+
+  // 隐藏框架标识，减少指纹信息泄露
+  app.disable('x-powered-by')
+  // 位于 Nginx 之后时按 TRUST_PROXY 解析 X-Forwarded-For，保证来源 IP 正确
+  app.set('trust proxy', env.trustProxy)
+
+  app.use(cors(corsOptions))
+  // 提交与登录请求体都很小，限制 100KB 防止大包攻击
+  app.use(express.json({ limit: '100kb' }))
+  app.use(requestLogger)
+
+  // 健康检查：供负载均衡 / systemd / 监控探活
+  app.get('/health', (_req, res) => {
+    sendSuccess(res, { status: 'ok', serverTime: new Date().toISOString() })
+  })
+
+  app.use('/entry', entryRouter)
+  app.use('/admin/auth', adminAuthRouter)
+  app.use('/admin/submissions', adminSubmissionsRouter)
+  app.use('/admin/stats', adminStatsRouter)
+
+  // 404 与统一错误处理必须放在所有路由之后
+  app.use(notFoundHandler)
+  app.use(errorHandler)
+
+  return app
+}

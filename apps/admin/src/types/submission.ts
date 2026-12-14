@@ -1,0 +1,124 @@
+import type { PageQuery } from './api'
+
+/**
+ * 用户提交记录：字段模型与接口契约
+ *
+ * 该结构对应项目1（H5）src/types/entry.ts 中的 EntryRecord，
+ * 两者字段名、含义、枚举值必须保持一致，后台不做二次映射，避免联调时出现口径差异。
+ *
+ * 字段来源说明：
+ * - 用户手填字段：name / mobile / gender / age，由 H5 表单直接提交；
+ * - 提交元数据：channel / scene / requestId，与授权无关，保留用于投放分析与幂等校验；
+ * - 服务端写入字段：recordId / submittedAt，前端不可伪造。
+ *
+ * 说明：项目1 已不再走微信授权或小程序获取用户信息，
+ * 因此 openid / unionid 等微信授权字段以及单位、备注、协议勾选字段均已移除。
+ *
+ * 注意：若后续需要增加「后台处理状态」等管理侧字段，请以可选字段（?）追加，
+ * 不要影响项目1提交数据的兼容性。
+ */
+
+/** 性别：0 未知 / 1 男 / 2 女 */
+export type GenderCode = 0 | 1 | 2
+
+/** 单条提交记录（后台列表与详情读取的统一结构） */
+export interface SubmissionRecord {
+  /** 记录主键，后台按此查询详情 */
+  recordId: string
+  /** 姓名 */
+  name: string
+  /** 手机号（11 位） */
+  mobile: string
+  /** 性别 */
+  gender: GenderCode
+  /** 年龄（选填，1-120 的整数；未填写时后端不返回该字段） */
+  age?: number
+  /** 来源渠道，如 qr（扫码）、menu（公众号菜单） */
+  channel: string
+  /** 二维码场景值，用于区分不同投放点位 */
+  scene: string
+  /** 幂等键：H5 一次表单会话生成一个，用于防止弱网重试产生重复记录 */
+  requestId: string
+  /** 服务端落库时间（ISO 8601 字符串） */
+  submittedAt: string
+}
+
+/** 列表筛选条件（不含分页，导出接口复用同一套条件） */
+export interface SubmissionFilter {
+  /** 关键词：姓名 / 手机号 模糊匹配 */
+  keyword?: string
+  /** 性别精确筛选 */
+  gender?: GenderCode
+  /** 来源渠道精确筛选 */
+  channel?: string
+  /** 提交开始日期（YYYY-MM-DD，含当天） */
+  startDate?: string
+  /** 提交结束日期（YYYY-MM-DD，含当天） */
+  endDate?: string
+}
+
+/** 列表查询参数 = 筛选条件 + 分页 */
+export interface SubmissionQuery extends SubmissionFilter, PageQuery {}
+
+/**
+ * H5 提交表单入参（项目1使用，后台仅用于契约对齐与类型复用）
+ * 注意：手机号唯一，重复提交时后端返回业务码 40901。
+ */
+export interface SubmissionCreatePayload {
+  /** 姓名 */
+  name: string
+  /** 手机号（11 位，唯一） */
+  mobile: string
+  /** 性别 */
+  gender: GenderCode
+  /** 年龄（选填，1-120 的整数） */
+  age?: number
+  /** 来源渠道 */
+  channel: string
+  /** 场景值 */
+  scene: string
+  /** 幂等键，防止弱网重试产生重复记录 */
+  requestId: string
+}
+
+/** 当日扫码数量统计 */
+export interface TodayScanStat {
+  /** 统计日期（YYYY-MM-DD） */
+  date: string
+  /** 当日扫码渠道（channel=qr）的提交数量 */
+  count: number
+}
+
+/** 趋势图数据点 */
+export interface TrendPoint {
+  /** 日期（YYYY-MM-DD） */
+  date: string
+  /** 当天提交数量 */
+  count: number
+}
+
+/** 分布图数据项（性别、渠道等分组统计复用） */
+export interface DistributionItem {
+  /** 展示名称 */
+  label: string
+  /** 数量 */
+  value: number
+}
+
+/** 数据看板总览 */
+export interface StatsOverview {
+  /** 累计提交记录数 */
+  total: number
+  /** 今日新增记录数 */
+  today: number
+  /** 近 7 天（含今天）新增记录数 */
+  last7Days: number
+  /** 最近一条记录的提交时间（ISO 8601 字符串），无数据时为空字符串 */
+  latestSubmittedAt: string
+  /** 近 N 天提交趋势，默认 14 天，见 appConfig.trendDays */
+  trend: TrendPoint[]
+  /** 性别分布 */
+  genderDistribution: DistributionItem[]
+  /** 来源渠道分布 */
+  channelDistribution: DistributionItem[]
+}

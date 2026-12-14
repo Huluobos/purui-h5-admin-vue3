@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#1f2733" />
+    <!-- %BASE_URL% 由 Vite 注入，兼容部署到二级目录 -->
+    <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
+    <title>%VITE_APP_TITLE%</title>
+    <style>
+      /* 首屏骨架：JS 加载期间避免白屏，Vue 挂载完成后由 main.ts 移除 */
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #f0f2f5;
+        font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue',
+          Arial, sans-serif;
+      }
+      #app-skeleton {
+        display: flex;
+        height: 100%;
+      }
+      #app-skeleton .sk-aside {
+        width: 220px;
+        background: #1f2733;
+      }
+      #app-skeleton .sk-body {
+        flex: 1;
+        padding: 20px;
+      }
+      #app-skeleton .sk-header {
+        height: 60px;
+        border-radius: 10px;
+        background: #e7eaf0;
+        margin-bottom: 18px;
+        animation: sk-pulse 1.2s ease-in-out infinite;
+      }
+      #app-skeleton .sk-row {
+        display: flex;
+        gap: 16px;
+        margin-bottom: 18px;
+      }
+      #app-skeleton .sk-card {
+        flex: 1;
+        height: 104px;
+        border-radius: 12px;
+        background: #e7eaf0;
+        animation: sk-pulse 1.2s ease-in-out infinite;
+      }
+      #app-skeleton .sk-panel {
+        height: 320px;
+        border-radius: 12px;
+        background: #e7eaf0;
+        animation: sk-pulse 1.2s ease-in-out infinite;
+      }
+      @keyframes sk-pulse {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.55;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <!-- 骨架占位，Vue 挂载后移除 -->
+    <div id="app-skeleton">
+      <div class="sk-aside"></div>
+      <div class="sk-body">
+        <div class="sk-header"></div>
+        <div class="sk-row">
+          <div class="sk-card"></div>
+          <div class="sk-card"></div>
+          <div class="sk-card"></div>
+          <div class="sk-card"></div>
+        </div>
+        <div class="sk-panel"></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

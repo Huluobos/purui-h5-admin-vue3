@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- viewport-fit=cover 让页面延伸到刘海屏/挖孔屏安全区，配合 env(safe-area-inset-*) 使用 -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <!-- 微信/iOS 下禁止自动识别电话号码，避免误触拨号 -->
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="theme-color" content="#ffffff" />
+    <title>%VITE_APP_TITLE%</title>
+    <script>
+      /**
+       * 首屏 rem 根字号预置脚本（内联执行，避免 JS 加载完成前出现布局跳动）
+       * 规则与 src/utils/flexible.ts 完全一致：
+       *   根字号 = min(视口宽度, 640) / 10
+       * 限制最大 640px 是为了折叠屏展开、平板、横屏时内容不被过度放大。
+       */
+      ;(function () {
+        var MAX_WIDTH = 640
+        function apply() {
+          var width = document.documentElement.clientWidth || window.innerWidth || 375
+          var size = Math.min(width, MAX_WIDTH) / 10
+          document.documentElement.style.fontSize = size + 'px'
+        }
+        apply()
+        // 横竖屏切换、折叠屏展开/折叠都会触发 resize，这里做一次防抖处理
+        var timer = 0
+        window.addEventListener('resize', function () {
+          clearTimeout(timer)
+          timer = setTimeout(apply, 60)
+        })
+      })()
+    </script>
+    <style>
+      /* 首屏骨架：JS 加载期间的占位，挂载完成后由 main.ts 移除，避免白屏 */
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #f5f6f8;
+        -webkit-tap-highlight-color: transparent;
+      }
+      #app-skeleton {
+        box-sizing: border-box;
+        padding: 24px 16px;
+        font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif;
+      }
+      #app-skeleton .sk-bar {
+        height: 20px;
+        border-radius: 6px;
+        background: #e9ebef;
+        margin-bottom: 12px;
+        animation: sk-pulse 1.2s ease-in-out infinite;
+      }
+      #app-skeleton .sk-card {
+        height: 96px;
+        border-radius: 12px;
+        background: #e9ebef;
+        margin-bottom: 12px;
+        animation: sk-pulse 1.2s ease-in-out infinite;
+      }
+      @keyframes sk-pulse {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.55;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <!-- 骨架占位，Vue 挂载后移除 -->
+    <div id="app-skeleton">
+      <div class="sk-bar" style="width: 45%"></div>
+      <div class="sk-card"></div>
+      <div class="sk-card"></div>
+      <div class="sk-bar" style="width: 70%"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

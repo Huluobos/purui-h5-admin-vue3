@@ -1,0 +1,102 @@
+import { appConfig } from '@/config'
+import type { PageResult } from '@/types/api'
+import type {
+  StatsOverview,
+  SubmissionFilter,
+  SubmissionQuery,
+  SubmissionRecord,
+  TodayScanStat
+} from '@/types/submission'
+import { cleanParams, request, requestBlob } from './http'
+import { mockApi } from './mock'
+
+/**
+ * 提交记录相关接口
+ * 接口契约（与项目1、后端保持同一套响应结构与错误码，详见 doc/接口契约.md）：
+ *   1. POST   /submissions                项目1 H5 提交表单（后台不调用，仅契约对齐）
+ *   2. GET    /admin/submissions          分页查询提交记录
+ *   3. DELETE /admin/submissions/:id      删除单条记录
+ *   4. GET    /admin/stats/today-scan     当日扫码数量
+ *   另：GET /admin/submissions/export 导出 CSV，GET /admin/stats/overview 看板聚合统计
+ */
+
+/** 分页查询提交记录 */
+export function fetchSubmissions(query: SubmissionQuery): Promise<PageResult<SubmissionRecord>> {
+  if (appConfig.useMock) {
+    return mockApi.submissions(query)
+  }
+  return request<PageResult<SubmissionRecord>>({
+    url: '/admin/submissions',
+    method: 'get',
+    params: cleanParams({ ...query })
+  })
+}
+
+/** 查询单条记录详情 */
+export function fetchSubmissionDetail(recordId: string): Promise<SubmissionRecord> {
+  if (appConfig.useMock) {
+    return mockApi.detail(recordId)
+  }
+  return request<SubmissionRecord>({
+    url: `/admin/submissions/${encodeURIComponent(recordId)}`,
+    method: 'get'
+  })
+}
+
+/** 数据看板统计总览 */
+export function fetchStatsOverview(): Promise<StatsOverview> {
+  if (appConfig.useMock) {
+    return mockApi.stats()
+  }
+  return request<StatsOverview>({
+    url: '/admin/stats/overview',
+    method: 'get'
+  })
+}
+
+/**
+ * 当日扫码数量
+ * 口径：提交日期为今天且 channel === 'qr' 的记录数，
+ * 与列表按「渠道=扫码 + 提交日期=今天」筛选后的 total 完全一致。
+ */
+export function fetchTodayScanStat(): Promise<TodayScanStat> {
+  if (appConfig.useMock) {
+    return mockApi.todayScan()
+  }
+  return request<TodayScanStat>({
+    url: '/admin/stats/today-scan',
+    method: 'get'
+  })
+}
+
+/**
+ * 删除单条提交记录
+ * 删除后由调用方刷新列表与看板统计；记录不存在时后端返回业务码 40401。
+ */
+export function deleteSubmission(recordId: string): Promise<void> {
+  if (appConfig.useMock) {
+    return mockApi.deleteRecord(recordId)
+  }
+  return request<void>({
+    url: `/admin/submissions/${encodeURIComponent(recordId)}`,
+    method: 'delete'
+  })
+}
+
+/**
+ * 导出 CSV
+ * 说明：导出走独立接口，由后端按筛选条件生成全量文件，
+ * 前端只负责触发下载，避免为了导出把全量数据拉到浏览器再拼装。
+ */
+export function exportSubmissions(
+  filter: SubmissionFilter
+): Promise<{ blob: Blob; filename: string }> {
+  if (appConfig.useMock) {
+    return mockApi.exportCsv(filter)
+  }
+  return requestBlob({
+    url: '/admin/submissions/export',
+    method: 'get',
+    params: cleanParams({ ...filter })
+  })
+}

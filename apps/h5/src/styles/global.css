@@ -1,0 +1,143 @@
+/**
+ * 全局样式
+ * - 设计变量集中在此，便于统一换肤；
+ * - 尺寸写 px，构建时由 postcss-pxtorem 自动换算为 rem；
+ * - 通过 safe-area 变量适配刘海屏 / 挖孔屏 / 折叠屏安全区。
+ */
+
+:root {
+  --color-primary: #1989fa;
+  --color-success: #07c160;
+  --color-warning: #ff976a;
+  --color-danger: #ee0a24;
+  --color-text: #1f2329;
+  --color-text-secondary: #646a73;
+  --color-text-placeholder: #8f959e;
+  --color-bg: #f5f6f8;
+  --color-card: #ffffff;
+  --color-border: #ebedf0;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+
+  /* 安全区（iOS 刘海屏、安卓挖孔屏、折叠屏铰链区域） */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+
+  /* 最大内容宽度：与 flexible.ts 的 MAX_LAYOUT_WIDTH 保持一致 */
+  --app-max-width: 640px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    'Helvetica Neue', Helvetica, Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-text);
+  background-color: var(--color-bg);
+  /* 禁用点击高亮与长按选择，更接近原生 App 手感 */
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+/* 应用容器：大屏（横屏、平板、折叠屏展开）下居中并限制最大宽度，避免内容被拉伸 */
+#app {
+  max-width: var(--app-max-width);
+  min-height: 100vh;
+  /* dvh 跟随浏览器工具栏动态变化，不支持的机型回退到上面的 100vh */
+  min-height: 100dvh;
+  margin: 0 auto;
+  background-color: var(--color-bg);
+  /* 横屏时避开刘海与侧边安全区 */
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
+  overflow-x: hidden;
+}
+
+a {
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
+
+/* 页面通用布局 */
+.page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 16px;
+  /* 底部预留安全区，避免按钮被 iPhone 底部横条遮挡 */
+  padding-bottom: calc(16px + var(--safe-bottom));
+}
+
+.card {
+  padding: 16px;
+  margin-bottom: 12px;
+  background-color: var(--color-card);
+  border-radius: var(--radius-md);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.card__title {
+  margin: 0 0 12px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.text-secondary {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+  word-break: break-all;
+}
+
+/* 需要固定像素、不参与 rem 换算的元素可加 ignore-px（对应 postcss 白名单） */
+.ignore-px {
+  border-width: 1px;
+}
+
+/* 横屏：适当压缩纵向留白，提升可视区域利用率 */
+@media (orientation: landscape) {
+  .page {
+    padding: 10px 16px;
+  }
+  .card {
+    padding: 12px;
+  }
+}
+
+/* 折叠屏展开 / 平板等宽屏：双列展示内容，减少上下滚动 */
+@media (min-width: 600px) {
+  .page--grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    align-content: start;
+  }
+  .page--grid > .card {
+    margin-bottom: 0;
+  }
+  .page--grid > .card--full {
+    grid-column: 1 / -1;
+  }
+}
