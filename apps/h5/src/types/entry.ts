@@ -1,57 +1,214 @@
 /**
- * 扫码填写个人信息：字段模型与接口契约
+ * 营销活动、表单配置、人员模型、批量提交相关类型
  *
- * 设计原则（便于后台管理系统读取）：
- * 1. 字段名与后台落库字段保持一一对应，前后端使用同一套 camelCase 命名，不做二次映射；
- * 2. 表单模型（EntryFormModel）只包含用户手动填写的字段：姓名、年龄（选填）、性别、手机号；
- *    来源渠道、幂等键等系统字段由前端补充，不占用用户输入；
- * 3. 后台列表读取使用 EntryRecord，字段与提交时完全一致，便于直接出表。
+ * 命名与 doc/营销码管理接口契约.md 保持一致，便于 H5 / 后台 / 接口三端共用。
  */
 
 /** 性别：0 未知 / 1 男 / 2 女 */
 export type GenderCode = 0 | 1 | 2
 
-/** 信息填写表单模型（用户可见字段） */
-export interface EntryFormModel {
-  /** 姓名 */
-  name: string
-  /** 年龄（选填，未填写时为 null） */
-  age: number | null
-  /** 性别 */
-  gender: GenderCode
-  /** 手机号（11 位） */
-  mobile: string
-}
+/**
+ * 组件字典 ID（后端 marketing_activity_fields.component_id 的取值范围）
+ * 扩展自契约 §1.3，10 保留给孩子列表；
+ * 1/3/5/7 是「本人」字段，2/4/6 是「家长」字段。
+ */
+export type ComponentId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 10
 
-/** 提交给后端的数据：后台管理系统读取的字段来源 */
-export interface EntryFormPayload extends EntryFormModel {
-  /** 来源渠道，如 qr（扫码）、menu（菜单）、link（分享链接） */
-  channel: string
-  /** 二维码场景值，用于区分不同投放点位 */
-  scene: string
-  /**
-   * 幂等键：一次表单会话生成一个，
-   * 防止弱网重试/用户连点导致后台出现重复记录
-   */
-  requestId: string
-  /** 是否同意个人信息处理规则 */
-  agreePolicy: boolean
-}
-
-/** 提交结果 */
-export interface EntrySubmitResult {
-  /** 记录主键，后台管理系统按此查询 */
-  recordId: string
-  /** 服务端落库时间（ISO 8601 字符串） */
-  submittedAt: string
+/** 组件字典项（前后端共用，见契约 §10） */
+export interface ComponentDictItem {
+  /** 组件 ID */
+  id: ComponentId
+  /** 中文名，给 H5 label */
+  label: string
+  /** 内部字段名（仅用于代码可读性，后端不依赖） */
+  field: string
 }
 
 /**
- * 后台管理系统读取的记录结构
- * 前端不消费此结构，仅作为接口契约说明，后端与后台可直接复用同一字段定义。
+ * 组件字典（前后端共用的常量）
+ * H5 渲染时按 activity.fields[].componentId 查字典决定显示什么组件。
  */
-export interface EntryRecord extends EntryFormPayload {
+export const COMPONENT_DICT: Record<ComponentId, ComponentDictItem> = {
+  1: { id: 1, label: '姓名',       field: 'self_name'   },
+  2: { id: 2, label: '家长姓名',   field: 'parent_name' },
+  3: { id: 3, label: '手机号',     field: 'self_mobile' },
+  4: { id: 4, label: '家长手机号', field: 'parent_mobile' },
+  5: { id: 5, label: '年龄',       field: 'self_age'    },
+  6: { id: 6, label: '家长年龄',   field: 'parent_age'  },
+  7: { id: 7, label: '性别',       field: 'self_gender' },
+  8: { id: 8, label: '家长性别',   field: 'parent_gender' },
+  10: { id: 10, label: '孩子列表', field: 'children'    }
+}
+
+/** 是否为家长侧字段（2/4/6/8） */
+export function isParentComponent(id: ComponentId): boolean {
+  return id === 2 || id === 4 || id === 6 || id === 8
+}
+
+/** 是否为孩子列表组件（id=10 是特殊组件） */
+export function isChildrenListComponent(id: ComponentId): boolean {
+  return id === 10
+}
+
+// ===== 营销活动 =====
+
+/** 单个组件配置（来自 marketing_activity_fields） */
+export interface ActivityFieldConfig {
+  /** 数据库主键 */
+  id: string
+  /** 组件字典 ID */
+  componentId: ComponentId
+  /** 是否必填 */
+  isRequired: boolean
+}
+
+/** 营销活动详情 + 表单配置（H5 端使用，见契约 §5.3） */
+export interface MarketingActivity {
+  /** 活动 ID */
+  id: string
+  /** 活动名称 */
+  name: string
+  /** 营销人员用户 ID */
+  userId: string
+  /** 营销人员姓名 */
+  userName: string
+  /** 宣发 logo URL（空串兜底） */
+  logoUrl: string
+  /** 宣发企业名称（空串兜底） */
+  companyName: string
+  /** 创建时间（ISO 8601） */
+  createdAt: string
+  /** 更新时间（ISO 8601） */
+  updatedAt: string
+  /** 表单组件配置，按 created_at 排序（后端保证） */
+  fields: ActivityFieldConfig[]
+}
+
+// ===== 人员模型 =====
+
+/** 批量提交里的一条人（家长或孩子，见契约 §6.1） */
+export interface PersonPayload {
+  /** 姓名，必填 */
+  name: string
+  /** 手机号（家长必填；孩子可选，未填时不传） */
+  mobile?: string
+  /** 性别：0 未知 / 1 男 / 2 女，可空 */
+  gender?: GenderCode
+  /** 年龄；孩子必填，家长可空 */
+  age?: number
+  /** 家长= false；孩子= true */
+  isChild: boolean
+}
+
+/** 孩子列表里的一条孩子（前端内部态，整理成 PersonPayload 时 isChild=true） */
+export interface ChildDraft {
+  /** 姓名 */
+  name: string
+  /** 手机号（孩子一般不需要；可选） */
+  mobile?: string
+  /** 性别 */
+  gender?: GenderCode
+  /** 年龄，必填 */
+  age?: number
+}
+
+/** 表单里的草稿模型（承载「家长 + 孩子 + 组件」的全部状态） */
+export interface FormDraft {
+  // 1/2 姓名（self = 本人 / parent = 家长）
+  selfName: string
+  parentName: string
+  // 3/4 手机号
+  selfMobile: string
+  parentMobile: string
+  // 5/6 年龄；家长默认值 18（组件 id=5）
+  selfAge: number | null
+  parentAge: number | null
+  // 7 性别（本人）
+  selfGender: GenderCode
+  // 8 家长性别（独立于本人性别，组件 id=8 时使用）
+  parentGender: GenderCode
+  // 10 孩子列表
+  children: ChildDraft[]
+}
+
+/** 创建一个空的表单草稿（带合理默认值） */
+export function createEmptyDraft(): FormDraft {
+  return {
+    selfName: '',
+    parentName: '',
+    selfMobile: '',
+    parentMobile: '',
+    selfAge: 18,
+    parentAge: null,
+    selfGender: 0,
+    parentGender: 0,
+    children: []
+  }
+}
+
+// ===== 批量提交 =====
+
+/** 批量提交请求体（见契约 §6.1） */
+export interface BatchSubmitPayload {
+  /** 活动 ID */
+  activityId: string
+  /** 批次幂等键 */
+  requestId: string
+  /** 隐私同意 */
+  agreePolicy: boolean
+  /** 至少 1 人，至少 1 位家长 */
+  persons: PersonPayload[]
+}
+
+/** 批量提交响应里的一条人（家长 / 孩子各自返回一条） */
+export interface BatchSubmitPersonResult {
+  /** 记录主键，后台按此查询 */
   recordId: string
-  /** 提交时间 */
+  name: string
+  mobile: string
+  gender: GenderCode
+  age: number | null
+  /** 固定为 qr（扫码），后端自动填 */
+  channel: 'qr'
+  /** scene 存批次 id */
+  scene: string
+  /** 个人幂等键：batchRequestId_p{index}，后端自动生成 */
+  requestId: string
   submittedAt: string
+  marketingActivityId: string
+  marketingUserId: string
+  /** true = 孩子记录，存在时必带 parentRecordId */
+  isChild?: true
+  /** 仅孩子记录：绑定家长的 recordId */
+  parentRecordId?: string
+}
+
+/** 批量提交整体结果（persons 逐条返回，家长在前，孩子紧随其家长） */
+export type BatchSubmitResult = BatchSubmitPersonResult[]
+
+/** 成功页用到的精简信息（从批量提交结果里取） */
+export interface SuccessSummary {
+  /** 批次 requestId（用于展示） */
+  requestId: string
+  /** 家长记录编号（优先展示家长） */
+  recordId: string
+  /** 提交时间（取 batch 内任意一条） */
+  submittedAt: string
+  /** 总人数（家长 + 孩子） */
+  personCount: number
+}
+
+/** 从批量提交结果中抽出成功页要展示的信息 */
+export function summarizeBatchResult(
+  batchResult: BatchSubmitResult,
+  batchRequestId: string
+): SuccessSummary {
+  const parent = batchResult.find((p) => !p.isChild) ?? batchResult[0]
+  const submittedAt = batchResult[0]?.submittedAt ?? new Date().toISOString()
+  return {
+    requestId: batchRequestId,
+    recordId: parent?.recordId ?? '',
+    submittedAt,
+    personCount: batchResult.length
+  }
 }

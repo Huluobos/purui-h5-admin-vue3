@@ -1,4 +1,5 @@
-import { pool } from '../db/pool'
+import type { PoolClient } from 'pg'
+import { pool, withTransaction } from '../db/pool'
 import type {
   GenderCode,
   PageResult,
@@ -9,9 +10,17 @@ import type {
 /**
  * 提交记录数据访问层
  * 所有 SQL 集中在此，服务层只关心业务规则，不拼接 SQL。
+ *
+ * 扩展字段（迁移 002）：
+ *   marketing_activity_id / marketing_user_id：关联营销活动上下文
+ *   is_child / parent_entry_id：支持「家长 + 多条孩子」批量提交场景
  */
 
-/** 新增提交记录的入参 */
+// ===========================================================================
+// 类型定义
+// ===========================================================================
+
+/** 新增单条提交记录的入参（保留旧接口） */
 export interface NewEntryInput {
   name: string
   mobile: string
@@ -25,8 +34,24 @@ export interface NewEntryInput {
   userAgent: string
 }
 
+/**
+ * 批量写入时单个人物（家长或孩子）的字段
+ * 每个人员有独立的 requestId（批次级幂等时自动生成）。
+ * agreePolicy / sourceIp / userAgent 从外层统一传入。
+ */
+export interface PersonRowInput {
+  name: string
+  mobile: string
+  gender: GenderCode
+  age?: number
+  isChild: boolean
+  /** 该人员独立的幂等键（批次级幂等时自动生成） */
+  requestId: string
+}
+
 /** 数据库行结构（PostgreSQL 下划线命名） */
 type EntryRow = {
+  id: number
   record_id: string
   name: string
   mobile: string
@@ -36,12 +61,24 @@ type EntryRow = {
   scene: string
   request_id: string
   submitted_at: Date
+  is_child: boolean
+  parent_entry_id: number | null
+  parent_record_id: string | null
+  marketing_activity_id: number | null
+  marketing_user_id: number | null
 }
 
-/** 查询列，与 mapEntry 一一对应 */
-const ENTRY_COLUMNS = 'record_id, name, mobile, gender, age, channel, scene, request_id, submitted_at'
+/** 查询列，与 mapEntry 一一对应（含 LEFT JOIN 拿 parent 的 record_id） */
+const ENTRY_COLUMNS = `
+  e.id, e.record_id, e.name, e.mobile, e.gender, e.age, e.channel, e.scene,
+  e.request_id, e.submitted_at, e.is_child, e.parent_entry_id,
+  p.record_id AS parent_record_id, e.marketing_activity_id, e.marketing_user_id
+`
 
-/** 数据库行 → 接口返回结构（驼峰，age 未填写时不下发字段） */
+/** 主表 FROM 子句，带 LEFT JOIN 方便同时查 parent_record_id */
+const ENTRY_FROM = `entries e LEFT JOIN entries p ON p.id = e.parent_entry_id`
+
+/** 数据库行 → 接口返回结构（驼峰） */
 function mapEntry(row: EntryRow): SubmissionRecord {
   return {
     recordId: row.record_id,
@@ -52,7 +89,11 @@ function mapEntry(row: EntryRow): SubmissionRecord {
     channel: row.channel,
     scene: row.scene,
     requestId: row.request_id,
-    submittedAt: row.submitted_at.toISOString()
+    submittedAt: row.submitted_at.toISOString(),
+    ...(row.is_child ? { isChild: true } : {}),
+    ...(row.parent_record_id ? { parentRecordId: row.parent_record_id } : {}),
+    ...(row.marketing_activity_id ? { marketingActivityId: String(row.marketing_activity_id) } : {}),
+    ...(row.marketing_user_id ? { marketingUserId: String(row.marketing_user_id) } : {})
   }
 }
 
@@ -60,6 +101,10 @@ function mapEntry(row: EntryRow): SubmissionRecord {
 function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (matched) => `\\${matched}`)
 }
+
+// ===========================================================================
+// 筛选条件构造
+// ===========================================================================
 
 interface WhereFragment {
   text: string
@@ -72,9 +117,8 @@ interface WhereFragment {
  * @param timeZone 业务时区，用于把 submitted_at 换算成自然日
  */
 function buildFilterWhere(filter: SubmissionFilter, timeZone: string): WhereFragment {
-  const conditions: string[] = ['deleted_at IS NULL']
+  const conditions: string[] = ['e.deleted_at IS NULL']
   const params: unknown[] = []
-  // 统一占位符生成器，保证参数顺序与 SQL 一致
   const placeholder = (value: unknown): string => {
     params.push(value)
     return `$${params.length}`
@@ -82,15 +126,25 @@ function buildFilterWhere(filter: SubmissionFilter, timeZone: string): WhereFrag
 
   if (filter.keyword) {
     const pattern = placeholder(`%${escapeLike(filter.keyword)}%`)
-    conditions.push(`(name ILIKE ${pattern} ESCAPE '\\' OR mobile LIKE ${pattern} ESCAPE '\\')`)
+    conditions.push(
+      `(e.name ILIKE ${pattern} ESCAPE '\\' OR e.mobile LIKE ${pattern} ESCAPE '\\')`
+    )
   }
 
   if (typeof filter.gender === 'number') {
-    conditions.push(`gender = ${placeholder(filter.gender)}`)
+    conditions.push(`e.gender = ${placeholder(filter.gender)}`)
   }
 
   if (filter.channel) {
-    conditions.push(`channel = ${placeholder(filter.channel)}`)
+    conditions.push(`e.channel = ${placeholder(filter.channel)}`)
+  }
+
+  // 新增：营销活动筛选（string → number）
+  if (filter.activityId) {
+    const numericId = Number(filter.activityId)
+    if (!Number.isNaN(numericId)) {
+      conditions.push(`e.marketing_activity_id = ${placeholder(numericId)}`)
+    }
   }
 
   // 时区占位符按需创建，避免传入未被引用的参数
@@ -102,25 +156,31 @@ function buildFilterWhere(filter: SubmissionFilter, timeZone: string): WhereFrag
 
   if (filter.startDate) {
     conditions.push(
-      `(submitted_at AT TIME ZONE ${timeZoneParam()})::date >= ${placeholder(filter.startDate)}::date`
+      `(e.submitted_at AT TIME ZONE ${timeZoneParam()})::date >= ${placeholder(filter.startDate)}::date`
     )
   }
 
   if (filter.endDate) {
     conditions.push(
-      `(submitted_at AT TIME ZONE ${timeZoneParam()})::date <= ${placeholder(filter.endDate)}::date`
+      `(e.submitted_at AT TIME ZONE ${timeZoneParam()})::date <= ${placeholder(filter.endDate)}::date`
     )
   }
 
   return { text: `WHERE ${conditions.join(' AND ')}`, params }
 }
 
+// ===========================================================================
+// 原有单条提交（保留给旧接口用）
+// ===========================================================================
+
 /** 新增一条提交记录，返回落库后的记录（含服务端生成的 record_id） */
 export async function insertEntry(input: NewEntryInput): Promise<SubmissionRecord> {
   const { rows } = await pool.query<EntryRow>(
-    `INSERT INTO entries (name, mobile, gender, age, channel, scene, request_id, agree_policy, source_ip, user_agent)
+    `INSERT INTO entries
+       (name, mobile, gender, age, channel, scene, request_id, agree_policy, source_ip, user_agent)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-     RETURNING ${ENTRY_COLUMNS}`,
+     RETURNING id, record_id, name, mobile, gender, age, channel, scene, request_id, submitted_at,
+       is_child, parent_entry_id, marketing_activity_id, marketing_user_id`,
     [
       input.name,
       input.mobile,
@@ -136,8 +196,89 @@ export async function insertEntry(input: NewEntryInput): Promise<SubmissionRecor
   )
   const row = rows[0]
   if (!row) throw new Error('写入提交记录失败：数据库未返回记录')
-  return mapEntry(row)
+  return mapEntry({ ...row, parent_record_id: null })
 }
+
+// ===========================================================================
+// 批量提交：家长 + 多条孩子（事务写入）
+// ===========================================================================
+
+/**
+ * 批量写入人员列表
+ * - 家长：直接写入 entries，拿到数据库行 id；
+ * - 孩子：在家长落库后写入并设置 parent_entry_id；
+ * - 每个人员使用独立 requestId（由 service 层在批次级幂等时自动生成）；
+ * - 全部操作包在事务里，避免部分成功部分失败。
+ */
+export async function insertEntriesBatch(input: {
+  activityId?: number
+  marketingUserId?: number
+  channel: string
+  scene: string
+  // 批次级 requestId（仅用于日志/幂等判断，不直接写入）
+  requestId: string
+  agreePolicy: boolean
+  sourceIp: string
+  userAgent: string
+  persons: PersonRowInput[]
+}): Promise<SubmissionRecord[]> {
+  return withTransaction(async (client: PoolClient) => {
+    const results: SubmissionRecord[] = []
+    // 家长记录的两个关键 id：数据库行 id 用于写入 parent_entry_id，
+    // record_id 用于返回给前端的 parentRecordId 字段。
+    let parentDbId: number | null = null
+    let parentRecordId: string | null = null
+
+    for (const person of input.persons) {
+      const insertSql = `
+        INSERT INTO entries
+          (name, mobile, gender, age, channel, scene, request_id, agree_policy,
+           source_ip, user_agent, is_child, parent_entry_id, marketing_activity_id, marketing_user_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        RETURNING id, record_id, name, mobile, gender, age, channel, scene, request_id, submitted_at,
+          is_child, parent_entry_id, marketing_activity_id, marketing_user_id
+      `
+      const values: unknown[] = [
+        person.name,
+        person.mobile,
+        person.gender,
+        person.age ?? null,
+        input.channel,
+        input.scene,
+        person.requestId, // 每个人员独立的 requestId
+        input.agreePolicy,
+        input.sourceIp,
+        input.userAgent,
+        person.isChild,
+        person.isChild ? parentDbId : null,
+        input.activityId ?? null,
+        input.marketingUserId ?? null
+      ]
+      const { rows }: { rows: EntryRow[] } = await client.query(insertSql, values)
+      const row: EntryRow | undefined = rows[0]
+
+      // 家长记录保存 db id + record_id，供后续孩子绑定和返回字段使用
+      if (!person.isChild && row) {
+        parentDbId = row.id
+        parentRecordId = row.record_id
+      }
+
+      if (row) {
+        // 孩子记录补入 parent_record_id，让前端能直接拿到家长的 recordId
+        const enrichedRow: EntryRow = person.isChild && parentRecordId
+          ? { ...row, parent_record_id: parentRecordId }
+          : { ...row, parent_record_id: null }
+        results.push(mapEntry(enrichedRow))
+      }
+    }
+
+    return results
+  })
+}
+
+// ===========================================================================
+// 查询 / 校验
+// ===========================================================================
 
 /**
  * 按幂等键查询记录（包含已软删除记录）
@@ -145,7 +286,8 @@ export async function insertEntry(input: NewEntryInput): Promise<SubmissionRecor
  */
 export async function findEntryByRequestId(requestId: string): Promise<SubmissionRecord | null> {
   const { rows } = await pool.query<EntryRow>(
-    `SELECT ${ENTRY_COLUMNS} FROM entries WHERE request_id = $1 LIMIT 1`,
+    `SELECT ${ENTRY_COLUMNS} FROM ${ENTRY_FROM}
+      WHERE e.request_id = $1 LIMIT 1`,
     [requestId]
   )
   const row = rows[0]
@@ -175,13 +317,14 @@ export async function listEntries(
 
   const [listResult, countResult] = await Promise.all([
     pool.query<EntryRow>(
-      `SELECT ${ENTRY_COLUMNS} FROM entries ${where.text}
-       ORDER BY submitted_at DESC, id DESC
-       LIMIT ${limitPlaceholder} OFFSET ${offsetPlaceholder}`,
+      `SELECT ${ENTRY_COLUMNS} FROM ${ENTRY_FROM}
+        ${where.text}
+        ORDER BY e.submitted_at DESC, e.id DESC
+        LIMIT ${limitPlaceholder} OFFSET ${offsetPlaceholder}`,
       [...where.params, pageSize, offset]
     ),
     pool.query<{ total: number }>(
-      `SELECT count(*)::bigint AS total FROM entries ${where.text}`,
+      `SELECT count(*)::bigint AS total FROM entries e ${where.text}`,
       where.params
     )
   ])
@@ -197,7 +340,9 @@ export async function listEntries(
 /** 按记录编号查询未删除记录 */
 export async function findActiveEntryByRecordId(recordId: string): Promise<SubmissionRecord | null> {
   const { rows } = await pool.query<EntryRow>(
-    `SELECT ${ENTRY_COLUMNS} FROM entries WHERE record_id = $1 AND deleted_at IS NULL LIMIT 1`,
+    `SELECT ${ENTRY_COLUMNS} FROM ${ENTRY_FROM}
+      WHERE e.record_id = $1 AND e.deleted_at IS NULL
+      LIMIT 1`,
     [recordId]
   )
   const row = rows[0]
@@ -225,7 +370,8 @@ export async function listEntriesForExport(
 ): Promise<SubmissionRecord[]> {
   const where = buildFilterWhere(filter, timeZone)
   const { rows } = await pool.query<EntryRow>(
-    `SELECT ${ENTRY_COLUMNS} FROM entries ${where.text} ORDER BY submitted_at DESC, id DESC`,
+    `SELECT ${ENTRY_COLUMNS} FROM ${ENTRY_FROM}
+      ${where.text} ORDER BY e.submitted_at DESC, e.id DESC`,
     where.params
   )
   return rows.map(mapEntry)

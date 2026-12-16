@@ -1,0 +1,17 @@
+{
+  "name": "purui-h5-admin-monorepo",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "description": "普瑞 H5 / 管理端 / 接口服务 一键发布入口（仓库根目录）",
+  "scripts": {
+    "deploy": "node scripts/deploy.js all",
+    "deploy:h5": "node scripts/deploy.js h5",
+    "deploy:admin": "node scripts/deploy.js admin",
+    "deploy:server": "node scripts/deploy.js server",
+    "deploy:db": "node scripts/deploy.js db"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

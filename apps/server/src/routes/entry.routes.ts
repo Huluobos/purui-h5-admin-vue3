@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { submitEntry } from '../services/entry.service'
+import { submitBatch, submitEntry } from '../services/entry.service'
+import { getActivityDetail } from '../services/marketing.service'
 import type { GenderCode } from '../types/domain'
 import { asyncHandler } from '../utils/async-handler'
 import { getRequestMeta } from '../utils/request-meta'
@@ -8,11 +9,16 @@ import { sendSuccess } from '../utils/response'
 import { parseInput } from '../utils/validation'
 
 /**
- * H5 表单提交接口
- * POST /entry/submit
- * 注意：生产环境由 Nginx 把 /api 前缀转发到本服务，前端实际请求 /api/entry/submit。
+ * H5 接口（无需登录）
+ *   GET  /entry/activity/:activityId   按 activityId 获取活动信息 + 表单配置（供 H5 渲染）
+ *   POST /entry/submit                 单条表单提交（兼容旧 H5）
+ *   POST /entry/submit-batch           批量提交（家长 + 多条孩子）
  */
 const router = Router()
+
+// ===========================================================================
+// 共用校验规则
+// ===========================================================================
 
 /** 必填字符串：去首尾空格后不能为空 */
 const trimmedRequiredString = (maxLength: number) =>
@@ -24,46 +30,62 @@ const trimmedRequiredString = (maxLength: number) =>
       .max(maxLength, `最多 ${maxLength} 个字符`)
   )
 
-/**
- * 提交表单校验规则（与 apps/h5/src/views/entry/index.vue 的前端校验保持一致）
- * 服务端不信任前端校验结果，全部规则重新复核。
- */
+/** 手机号：11 位大陆手机号 */
+const mobileString = z
+  .string({ required_error: '不能为空', invalid_type_error: '必须为字符串' })
+  .regex(/^1[3-9]\d{9}$/, '格式不正确，请填写 11 位手机号')
+
+/** 性别：0 未知 / 1 男 / 2 女 */
+const genderEnum = z
+  .number({ invalid_type_error: '必须为数字' })
+  .int('必须为整数')
+  .refine((value) => value === 0 || value === 1 || value === 2, '只能为 0（未知）/ 1（男）/ 2（女）')
+  .default(0)
+
+/** 年龄：1-120，可空 */
+const ageOrNull = z
+  .union([
+    z.number({ invalid_type_error: '必须为数字' }).int('必须为整数').min(1, '需为 1-120 之间的整数').max(120, '需为 1-120 之间的整数'),
+    z.null()
+  ])
+  .optional()
+  .transform((value) => (value === null || value === undefined ? undefined : value))
+
+// ===========================================================================
+// H5：按 activityId 获取活动信息 + 表单组件配置
+// ===========================================================================
+
+const activityIdParamSchema = z.object({
+  activityId: z
+    .string({ required_error: '不能为空' })
+    .regex(/^\d+$/, '活动 ID 格式不正确')
+})
+
+router.get(
+  '/activity/:activityId',
+  asyncHandler(async (req, res) => {
+    const params = parseInput(activityIdParamSchema, req.params)
+    const detail = await getActivityDetail(params.activityId)
+    sendSuccess(res, detail, '获取成功')
+  })
+)
+
+// ===========================================================================
+// H5：单条表单提交（保留旧接口，兼容未迁移的 H5）
+// ===========================================================================
+
 const submitSchema = z.object({
   // 姓名：必填，≤20 字
   name: trimmedRequiredString(20),
   // 手机号：必填，11 位大陆手机号
-  mobile: z
-    .string({ required_error: '不能为空', invalid_type_error: '必须为字符串' })
-    .regex(/^1[3-9]\d{9}$/, '格式不正确，请填写 11 位手机号'),
+  mobile: mobileString,
   // 性别：0 未知 / 1 男 / 2 女，未传按 0 处理
-  gender: z
-    .number({ invalid_type_error: '必须为数字' })
-    .int('必须为整数')
-    .refine(
-      (value) => value === 0 || value === 1 || value === 2,
-      '只能为 0（未知）/ 1（男）/ 2（女）'
-    )
-    .default(0),
+  gender: genderEnum,
   // 年龄：选填，1-120 的整数；前端未填写时传 null
-  age: z
-    .union([
-      z
-        .number({ invalid_type_error: '必须为数字' })
-        .int('必须为整数')
-        .min(1, '需为 1-120 之间的整数')
-        .max(120, '需为 1-120 之间的整数'),
-      z.null()
-    ])
-    .optional()
-    .transform((value) => (value === null || value === undefined ? undefined : value)),
+  age: ageOrNull,
   // 来源渠道：空值兜底为扫码
   channel: z.preprocess(
-    (value) =>
-      typeof value === 'string' && value.trim() === ''
-        ? 'qr'
-        : typeof value === 'string'
-          ? value.trim()
-          : value,
+    (value) => (typeof value === 'string' && value.trim() === '' ? 'qr' : typeof value === 'string' ? value.trim() : value),
     z.string({ invalid_type_error: '必须为字符串' }).max(32, '最多 32 个字符').default('qr')
   ),
   // 场景值：选填
@@ -97,6 +119,68 @@ router.post(
       getRequestMeta(req)
     )
     sendSuccess(res, result, '提交成功')
+  })
+)
+
+// ===========================================================================
+// H5：批量提交（家长 + 多条孩子）
+// ===========================================================================
+
+/** 单个人物（家长或孩子）提交项 */
+const personInputSchema = z.object({
+  name: trimmedRequiredString(20),
+  mobile: mobileString,
+  gender: genderEnum,
+  age: ageOrNull,
+  // TRUE 为孩子，FALSE 为家长
+  isChild: z.boolean({ required_error: '不能为空', invalid_type_error: '必须为布尔值' })
+})
+
+const submitBatchSchema = z.object({
+  // 营销活动 ID（必填，确定活动上下文）
+  activityId: trimmedRequiredString(32),
+  // 家长 + 孩子合并列表，家长（isChild=false）在前
+  persons: z
+    .array(personInputSchema, { required_error: '不能为空', invalid_type_error: '必须为数组' })
+    .min(1, '至少提交 1 人'),
+  // 批次级幂等键
+  requestId: trimmedRequiredString(64),
+  // 隐私同意（后端强校验）
+  agreePolicy: z
+    .boolean({ required_error: '不能为空', invalid_type_error: '必须为布尔值' })
+    .refine((value) => value === true, '需先阅读并同意个人信息处理规则')
+  // 渠道固定为 qr（扫码），不需要前端传
+})
+
+router.post(
+  '/submit-batch',
+  asyncHandler(async (req, res) => {
+    const payload = parseInput(submitBatchSchema, req.body)
+
+    // 家长必须存在（至少一个 isChild=false）
+    const hasParent = payload.persons.some((p) => !p.isChild)
+    if (!hasParent) {
+      // 家长缺失：所有人员都是孩子，不合理
+      const { ApiError, ErrorCode } = await import('../utils/errors')
+      throw new ApiError(ErrorCode.INVALID_PARAMS, '至少需要包含一位家长')
+    }
+
+    const records = await submitBatch(
+      {
+        activityId: payload.activityId,
+        persons: payload.persons.map((p) => ({
+          name: p.name,
+          mobile: p.mobile,
+          gender: p.gender as GenderCode,
+          age: p.age,
+          isChild: p.isChild
+        })),
+        requestId: payload.requestId,
+        agreePolicy: payload.agreePolicy
+      },
+      getRequestMeta(req)
+    )
+    sendSuccess(res, records, '提交成功')
   })
 )
 

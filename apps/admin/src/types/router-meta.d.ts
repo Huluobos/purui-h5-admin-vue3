@@ -12,5 +12,7 @@ declare module 'vue-router' {
     public?: boolean
     /** 详情页等子页面需要高亮的父级菜单路径 */
     activeMenu?: string
+    /** 仅 admin 账号可访问（router beforeEach 里拦截，非 admin 跳回看板） */
+    requiresAdmin?: boolean
   }
 }

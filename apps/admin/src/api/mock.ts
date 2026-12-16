@@ -1,6 +1,13 @@
 import type { AdminUser, LoginPayload, LoginResult } from '@/types/admin'
 import type { PageResult } from '@/types/api'
 import type {
+  ActivityDetail,
+  ActivityListItem,
+  ComponentId,
+  CreateActivityPayload
+} from '@/types/marketing'
+import type { CreateUserPayload, UserListItem } from '@/types/user'
+import type {
   GenderCode,
   StatsOverview,
   SubmissionFilter,
@@ -114,7 +121,113 @@ const MOCK_ACCOUNTS: MockAccount[] = [
   {
     username: 'viewer',
     password: 'viewer123',
-    user: { id: '2', username: 'viewer', name: '数据查看员', role: 'viewer' }
+    user: { id: '2', username: 'viewer', name: '数据查看员', role: 'user' }
+  }
+]
+
+/**
+ * 模拟用户池（用于营销活动「选择营销人员」和用户管理列表）
+ * 与 MOCK_ACCOUNTS 区分：后者只负责登录验证；
+ * MOCK_USERS 覆盖 admin / viewer 再加上几个演示用的营销人员账号。
+ */
+const MOCK_USERS: UserListItem[] = [
+  {
+    id: '1',
+    username: 'admin',
+    name: '系统管理员',
+    role: 'admin',
+    isActive: true,
+    lastLoginAt: '2026-12-14T10:00:00.000Z',
+    createdAt: '2026-01-01T00:00:00.000Z'
+  },
+  {
+    id: '2',
+    username: 'viewer',
+    name: '数据查看员',
+    role: 'user',
+    isActive: true,
+    lastLoginAt: '2026-12-13T15:30:00.000Z',
+    createdAt: '2026-06-01T00:00:00.000Z'
+  },
+  {
+    id: '3',
+    username: 'zhang_san',
+    name: '张三',
+    role: 'user',
+    isActive: true,
+    lastLoginAt: '2026-12-14T08:20:00.000Z',
+    createdAt: '2026-08-10T00:00:00.000Z'
+  },
+  {
+    id: '4',
+    username: 'li_si',
+    name: '李四',
+    role: 'user',
+    isActive: true,
+    lastLoginAt: '2026-12-12T19:45:00.000Z',
+    createdAt: '2026-09-01T00:00:00.000Z'
+  },
+  {
+    id: '5',
+    username: 'wang_wu',
+    name: '王五',
+    role: 'user',
+    isActive: true,
+    createdAt: '2026-10-15T00:00:00.000Z'
+  }
+]
+
+/**
+ * 模拟营销活动池
+ * 预置 3 条不同营销人员 + 不同组件配置的活动，便于演示二维码查看和列表浏览。
+ */
+let nextActivityId = 10 // 预置 3 条活动后，从 10 开始自增
+const mockActivities: ActivityDetail[] = [
+  {
+    id: '1',
+    name: '2026冬季招生活动',
+    userId: '3',
+    userName: '张三',
+    logoUrl: 'https://cdn.example.com/logo-zhang.png',
+    companyName: '普瑞教育',
+    createdAt: '2026-11-10T09:00:00.000Z',
+    updatedAt: '2026-12-01T14:00:00.000Z',
+    fields: [
+      { id: '1', componentId: 1 as ComponentId, isRequired: true },
+      { id: '2', componentId: 3 as ComponentId, isRequired: true },
+      { id: '3', componentId: 5 as ComponentId, isRequired: false },
+      { id: '4', componentId: 7 as ComponentId, isRequired: false },
+      { id: '5', componentId: 10 as ComponentId, isRequired: true }
+    ]
+  },
+  {
+    id: '2',
+    name: '2027春季校园宣讲会',
+    userId: '4',
+    userName: '李四',
+    logoUrl: '',
+    companyName: '普瑞教育·武汉分校',
+    createdAt: '2026-12-01T10:30:00.000Z',
+    updatedAt: '2026-12-10T16:12:00.000Z',
+    fields: [
+      { id: '1', componentId: 1 as ComponentId, isRequired: true },
+      { id: '2', componentId: 3 as ComponentId, isRequired: true }
+    ]
+  },
+  {
+    id: '3',
+    name: '老带新活动',
+    userId: '5',
+    userName: '王五',
+    logoUrl: 'https://cdn.example.com/laodaixin.png',
+    companyName: '',
+    createdAt: '2026-12-12T12:00:00.000Z',
+    updatedAt: '2026-12-12T12:00:00.000Z',
+    fields: [
+      { id: '1', componentId: 1 as ComponentId, isRequired: true },
+      { id: '2', componentId: 3 as ComponentId, isRequired: true },
+      { id: '3', componentId: 10 as ComponentId, isRequired: true }
+    ]
   }
 ]
 
@@ -298,5 +411,204 @@ export const mockApi = {
       blob: buildSubmissionCsv(filterRecords(filter)),
       filename: defaultExportFilename()
     }
+  },
+
+  // =========================================================================
+  // 营销活动模拟方法
+  // =========================================================================
+
+  /** 模拟活动列表 */
+  async listActivities(): Promise<ActivityListItem[]> {
+    await delay(180)
+    // 列表项只含主表字段（不含 fields），按创建时间倒序
+    return [...mockActivities]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((a) => ({
+        id: a.id,
+        name: a.name,
+        userId: a.userId,
+        userName: a.userName,
+        logoUrl: a.logoUrl,
+        companyName: a.companyName,
+        createdAt: a.createdAt,
+        updatedAt: a.updatedAt
+      }))
+  },
+
+  /** 模拟活动详情 */
+  async getActivityDetail(activityId: string): Promise<ActivityDetail> {
+    await delay(160)
+    const detail = mockActivities.find((item) => item.id === activityId)
+    if (!detail) {
+      throw new ApiBusinessError(API_ERROR_CODES.ACTIVITY_NOT_FOUND, '营销活动不存在')
+    }
+    return detail
+  },
+
+  /** 模拟创建活动：写主表 + 副表（内存数组里 push 一条） */
+  async createActivity(payload: CreateActivityPayload): Promise<ActivityDetail> {
+    await delay(320)
+    // userId 必须能查到用户
+    const user = MOCK_USERS.find((u) => u.id === payload.userId && u.isActive)
+    if (!user) {
+      throw new ApiBusinessError(API_ERROR_CODES.INVALID_PARAMS, '所选营销人员不存在')
+    }
+
+    const newId = String(nextActivityId++)
+    const now = new Date().toISOString()
+    const newDetail: ActivityDetail = {
+      id: newId,
+      name: payload.name,
+      userId: payload.userId,
+      userName: user.name,
+      logoUrl: payload.logoUrl || '',
+      companyName: payload.companyName || '',
+      createdAt: now,
+      updatedAt: now,
+      fields: payload.fields.map((f, idx) => ({
+        id: String(idx + 1),
+        componentId: f.componentId as ComponentId,
+        isRequired: f.isRequired
+      }))
+    }
+    mockActivities.push(newDetail)
+    return newDetail
+  },
+
+  /** 模拟更新活动：在原条目上覆盖主表字段 + 重写组件副表 */
+  async updateActivity(activityId: string, payload: CreateActivityPayload): Promise<ActivityDetail> {
+    await delay(280)
+    const index = mockActivities.findIndex((a) => a.id === activityId)
+    if (index === -1) {
+      throw new ApiBusinessError(API_ERROR_CODES.ACTIVITY_NOT_FOUND, '营销活动不存在')
+    }
+    // userId 必须能查到活跃用户
+    const user = MOCK_USERS.find((u) => u.id === payload.userId && u.isActive)
+    if (!user) {
+      throw new ApiBusinessError(API_ERROR_CODES.INVALID_PARAMS, '所选营销人员不存在')
+    }
+
+    const now = new Date().toISOString()
+    const original = mockActivities[index]
+    const updated: ActivityDetail = {
+      ...original,
+      name: payload.name,
+      userId: payload.userId,
+      userName: user.name,
+      logoUrl: payload.logoUrl || '',
+      companyName: payload.companyName || '',
+      updatedAt: now,
+      // 组件副表：按 payload.fields 重写（复用原字段 id 会更贴近真实后端，
+      // 这里简化处理：更新时从 1 开始自增，真实后端可保留原 id）
+      fields: payload.fields.map((f, idx) => ({
+        id: String(idx + 1),
+        componentId: f.componentId as ComponentId,
+        isRequired: f.isRequired
+      }))
+    }
+    mockActivities[index] = updated
+    return updated
+  },
+
+  // =========================================================================
+  // 用户管理模拟方法
+  // =========================================================================
+
+  /** 模拟用户列表（按 username/name 模糊搜索） */
+  async listUsers(keyword?: string): Promise<UserListItem[]> {
+    await delay(180)
+    const trimmed = keyword?.trim().toLowerCase() || ''
+    const list = trimmed
+      ? MOCK_USERS.filter((u) =>
+          `${u.username}${u.name}`.toLowerCase().includes(trimmed)
+        )
+      : MOCK_USERS
+    // 按创建时间倒序（新账号排前面）
+    return [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  },
+
+  /** 模拟用户模糊搜索（最多 20 条活跃用户） */
+  async searchUsers(keyword: string): Promise<UserListItem[]> {
+    await delay(140)
+    const trimmed = keyword.trim().toLowerCase()
+    const list = MOCK_USERS.filter(
+      (u) => u.isActive && `${u.username}${u.name}`.toLowerCase().includes(trimmed)
+    )
+    return list.slice(0, 20)
+  },
+
+  /** 模拟新增用户 */
+  async createUser(payload: CreateUserPayload): Promise<UserListItem> {
+    await delay(280)
+    // admin 账号禁止通过接口创建
+    if (payload.username.toLowerCase() === 'admin') {
+      throw new ApiBusinessError(API_ERROR_CODES.ACCOUNT_EXISTED, 'admin 账号已存在')
+    }
+    // 账号全局唯一（含软删除历史，这里简化处理直接查 MOCK_USERS）
+    if (MOCK_USERS.some((u) => u.username.toLowerCase() === payload.username.toLowerCase())) {
+      throw new ApiBusinessError(API_ERROR_CODES.ACCOUNT_EXISTED, '账号已存在，请更换后重试')
+    }
+    // 当前登录账号必须是 admin（模拟 requireAdmin 中间件）
+    if (currentUser?.username !== 'admin') {
+      throw new ApiBusinessError(API_ERROR_CODES.FORBIDDEN, '当前账号无权限执行该操作')
+    }
+
+    const newId = String(MOCK_USERS.length + 1)
+    const now = new Date().toISOString()
+    const newUser: UserListItem = {
+      id: newId,
+      username: payload.username,
+      name: payload.name,
+      role: 'user',
+      isActive: true,
+      createdAt: now
+    }
+    MOCK_USERS.push(newUser)
+    return newUser
+  },
+
+  /** 模拟删除用户 */
+  async deleteUser(id: string): Promise<void> {
+    await delay(260)
+    const index = MOCK_USERS.findIndex((u) => u.id === id)
+    if (index === -1) {
+      throw new ApiBusinessError(API_ERROR_CODES.RECORD_NOT_FOUND, '用户不存在或已被删除')
+    }
+    // admin 账号禁止删除
+    if (MOCK_USERS[index].username === 'admin') {
+      throw new ApiBusinessError(API_ERROR_CODES.FORBIDDEN, 'admin 账号不允许删除')
+    }
+    // 非 admin 账号调用也应被拦截（模拟 requireAdmin 中间件）
+    if (currentUser?.username !== 'admin') {
+      throw new ApiBusinessError(API_ERROR_CODES.FORBIDDEN, '当前账号无权限执行该操作')
+    }
+    MOCK_USERS.splice(index, 1)
+  },
+
+  /**
+   * 模拟修改 admin 账号密码
+   * 仅 admin 账号可改 admin 自身的密码。
+   * mock 环境不吊销会话，前端仍在本次会话中，演示更流畅。
+   */
+  async changePassword(id: string, newPassword: string): Promise<void> {
+    await delay(260)
+    // 非 admin 拦截（模拟 requireAdmin）
+    if (currentUser?.username !== 'admin') {
+      throw new ApiBusinessError(API_ERROR_CODES.FORBIDDEN, '当前账号无权限执行该操作')
+    }
+    const target = MOCK_USERS.find((u) => u.id === id)
+    if (!target) {
+      throw new ApiBusinessError(API_ERROR_CODES.RECORD_NOT_FOUND, '用户不存在或已被删除')
+    }
+    // 只能改 admin 自身的密码
+    if (target.username !== 'admin' || currentUser.id !== id) {
+      throw new ApiBusinessError(API_ERROR_CODES.FORBIDDEN, '仅可修改 admin 账号自身的密码')
+    }
+    if (newPassword.length < 6) {
+      throw new ApiBusinessError(API_ERROR_CODES.INVALID_PARAMS, '新密码至少 6 位')
+    }
+    // mock 不做哈希存储，只在控制台记录一下，实际 MOCK_ACCOUNTS 里密码也同步更新
+    const account = MOCK_ACCOUNTS.find((a) => a.username === 'admin')
+    if (account) account.password = newPassword
   }
 }

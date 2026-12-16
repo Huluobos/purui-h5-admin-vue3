@@ -40,6 +40,30 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/submissions/detail.vue'),
         // activeMenu：详情页仍然高亮「提交记录」菜单
         meta: { title: '记录详情', activeMenu: '/submissions' }
+      },
+      {
+        path: 'activities',
+        name: 'activities',
+        component: () => import('@/views/activities/index.vue'),
+        meta: { title: '营销活动' }
+      },
+      {
+        path: 'activities/create',
+        name: 'activityCreate',
+        component: () => import('@/views/activities/ActivityForm.vue'),
+        meta: { title: '创建营销活动', activeMenu: '/activities' }
+      },
+      {
+        path: 'activities/:activityId/edit',
+        name: 'activityEdit',
+        component: () => import('@/views/activities/ActivityForm.vue'),
+        meta: { title: '编辑营销活动', activeMenu: '/activities' }
+      },
+      {
+        path: 'users',
+        name: 'users',
+        component: () => import('@/views/users/index.vue'),
+        meta: { title: '用户管理', requiresAdmin: true }
       }
     ]
   },
@@ -61,10 +85,10 @@ const router = createRouter({
 })
 
 /**
- * 全局登录守卫
+ * 全局登录 + 权限守卫
  * - 公开页面（登录、404）直接放行；
  * - 未登录访问受保护页面时带上 redirect，登录成功后可回到原页面；
- * - 本地有令牌但缺少用户信息（例如清过缓存）时，先拉取用户资料再进入。
+ * - requiresAdmin：仅 admin 账号可访问，非 admin 自动跳回看板。
  */
 router.beforeEach(async (to) => {
   const authStore = useAuthStore()
@@ -88,6 +112,11 @@ router.beforeEach(async (to) => {
       authStore.clearSession()
       return { name: 'login', query: { redirect: to.fullPath } }
     }
+  }
+
+  // 管理员专属页面（如用户管理）：非 admin 跳回看板
+  if (to.meta.requiresAdmin && !authStore.isAdmin) {
+    return { name: 'dashboard' }
   }
 
   return true

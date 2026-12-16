@@ -1,10 +1,13 @@
 /**
  * 后台账号与登录相关类型
  * 后台账号体系与 H5 用户体系相互独立：H5 用户是数据来源，后台账号只负责管理权限。
+ *
+ * 注意：与后端 apps/server/src/types/domain.ts 保持一致，
+ * role 仅作为展示标签，实际管理员权限统一通过 username === 'admin' 判断。
  */
 
-/** 后台角色：admin=管理员（可导出） / viewer=查看员（只读） */
-export type AdminRole = 'admin' | 'viewer'
+/** 后台角色：admin=管理员 / user=普通用户 */
+export type AdminRole = 'admin' | 'user'
 
 /** 后台登录用户信息 */
 export interface AdminUser {

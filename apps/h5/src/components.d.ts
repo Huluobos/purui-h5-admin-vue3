@@ -12,6 +12,16 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     BrandHeader: typeof import('./components/BrandHeader.vue')['default']
+    ChildItem: typeof import('./components/ChildItem.vue')['default']
+    FormFieldAge: typeof import('./components/FormFieldAge.vue')['default']
+    FormFieldChildren: typeof import('./components/FormFieldChildren.vue')['default']
+    FormFieldGender: typeof import('./components/FormFieldGender.vue')['default']
+    FormFieldMobile: typeof import('./components/FormFieldMobile.vue')['default']
+    FormFieldName: typeof import('./components/FormFieldName.vue')['default']
+    FormFieldParentAge: typeof import('./components/FormFieldParentAge.vue')['default']
+    FormFieldParentGender: typeof import('./components/FormFieldParentGender.vue')['default']
+    FormFieldParentMobile: typeof import('./components/FormFieldParentMobile.vue')['default']
+    FormFieldParentName: typeof import('./components/FormFieldParentName.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     VanButton: typeof import('vant/es')['Button']
@@ -21,6 +31,7 @@ declare module 'vue' {
     VanEmpty: typeof import('vant/es')['Empty']
     VanField: typeof import('vant/es')['Field']
     VanIcon: typeof import('vant/es')['Icon']
+    VanLoading: typeof import('vant/es')['Loading']
     VanRadio: typeof import('vant/es')['Radio']
     VanRadioGroup: typeof import('vant/es')['RadioGroup']
   }

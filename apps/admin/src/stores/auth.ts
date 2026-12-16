@@ -16,14 +16,17 @@ export const useAuthStore = defineStore('auth', () => {
 
   /** 是否已登录（仅判断令牌是否存在，令牌有效性由接口校验） */
   const isLoggedIn = computed(() => Boolean(token.value))
-  /** 是否为管理员（管理员才允许导出数据） */
-  const isAdmin = computed(() => user.value?.role === 'admin')
+  /**
+   * 是否为管理员：统一用 username === 'admin' 判断，
+   * 与后端 middleware/auth.ts 保持一致，role 字段仅用于展示标签。
+   */
+  const isAdmin = computed(() => user.value?.username === 'admin')
   /** 是否允许导出 */
   const canExport = computed(() => isAdmin.value)
   /** 展示名称：优先姓名，其次账号 */
   const displayName = computed(() => user.value?.name || user.value?.username || '未登录')
   /** 角色中文名 */
-  const roleLabel = computed(() => (user.value?.role === 'admin' ? '管理员' : '查看员'))
+  const roleLabel = computed(() => (isAdmin.value ? '管理员' : '普通用户'))
 
   /** 登录并持久化令牌 */
   async function login(payload: LoginPayload): Promise<void> {

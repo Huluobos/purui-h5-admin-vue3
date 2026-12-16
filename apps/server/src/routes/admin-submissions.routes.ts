@@ -1,6 +1,6 @@
 import { Router, type Request } from 'express'
 import { z } from 'zod'
-import { requireAuth, requireRole } from '../middleware/auth'
+import { requireAdmin, requireAuth } from '../middleware/auth'
 import {
   deleteSubmission,
   exportSubmissions,
@@ -16,9 +16,9 @@ import { emptyToUndefined, parseInput } from '../utils/validation'
 
 /**
  * 后台提交记录接口
- *   GET    /admin/submissions            分页查询（管理员、查看员均可）
+ *   GET    /admin/submissions            分页查询（所有登录用户均可）
  *   GET    /admin/submissions/export     CSV 导出（仅管理员）
- *   GET    /admin/submissions/:recordId  记录详情（管理员、查看员均可）
+ *   GET    /admin/submissions/:recordId  记录详情（所有登录用户均可）
  *   DELETE /admin/submissions/:recordId  删除单条记录（仅管理员，软删除）
  * 注意：/export 必须注册在 /:recordId 之前，否则会被当成记录编号。
  */
@@ -50,6 +50,17 @@ const filterSchema = z.object({
   channel: z.preprocess(
     emptyToUndefined,
     z.string({ invalid_type_error: '必须为字符串' }).max(32, '最多 32 个字符').optional()
+  ),
+  // 新增：按营销活动 ID 筛选（后台传数字，Schema 里转成 string 统一）
+  activityId: z.preprocess(
+    emptyToUndefined,
+    z
+      .union([
+        z.coerce.number({ invalid_type_error: '必须为数字' }).int('必须为整数'),
+        z.string({ invalid_type_error: '必须为字符串' }).regex(/^\d+$/, '活动 ID 格式不正确')
+      ])
+      .transform((v) => String(v))
+      .optional()
   ),
   startDate: dateString.optional(),
   endDate: dateString.optional()
@@ -85,7 +96,7 @@ const recordIdSchema = z.preprocess(
 )
 
 /** 取当前登录账号（requireAuth 之后一定有值） */
-function requireAdmin(req: Request): AdminUser {
+function getCurrentAdmin(req: Request): AdminUser {
   if (!req.admin) {
     throw new ApiError(ErrorCode.UNAUTHORIZED, '请先登录')
   }
@@ -96,12 +107,12 @@ function requireAdmin(req: Request): AdminUser {
 router.get(
   '/export',
   requireAuth,
-  requireRole('admin'),
+  requireAdmin,
   asyncHandler(async (req, res) => {
     const filter = parseInput(filterSchema, req.query)
     const { filename, content } = await exportSubmissions(
       filter,
-      requireAdmin(req),
+      getCurrentAdmin(req),
       getRequestMeta(req)
     )
     res.setHeader('Content-Type', 'text/csv; charset=utf-8')
@@ -135,10 +146,10 @@ router.get(
 router.delete(
   '/:recordId',
   requireAuth,
-  requireRole('admin'),
+  requireAdmin,
   asyncHandler(async (req, res) => {
     const recordId = parseInput(recordIdSchema, req.params.recordId)
-    await deleteSubmission(recordId, requireAdmin(req), getRequestMeta(req))
+    await deleteSubmission(recordId, getCurrentAdmin(req), getRequestMeta(req))
     sendSuccess(res, null, '删除成功')
   })
 )

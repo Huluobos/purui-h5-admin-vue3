@@ -65,6 +65,20 @@ export default defineConfig(({ mode }) => {
           }
         }
       }
+    },
+    // -----------------------------------------------------------------------
+    // 单元测试（Vitest）
+    // 用于校验纯函数工具（二维码内容拼接、表单配置结构转换），
+    // 避免改一处逻辑破坏另一处而无法第一时间发现。
+    // -----------------------------------------------------------------------
+    test: {
+      environment: 'node',
+      globals: false,
+      include: ['src/**/*.test.ts', 'tests/**/*.test.ts'],
+      // Vitest 需要 vitest/globals 的类型声明，但我们走显式 import，
+      // 所以在 tsconfig 的 types 里添加 vitest/globals 即可
+      css: false,
+      server: { deps: { inline: ['qrcode'] } }
     }
   }
 })

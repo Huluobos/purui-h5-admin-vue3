@@ -1,23 +1,161 @@
 /**
  * 领域类型定义
  *
- * 字段名与两个前端保持完全一致（H5：apps/h5/src/types/entry.ts，
+ * 字段名与两个前端保持一致（H5：apps/h5/src/types/entry.ts，
  * 后台：apps/admin/src/types/submission.ts），后端不做下划线/驼峰二次映射。
  */
 
 /** 性别：0 未知 / 1 男 / 2 女 */
 export type GenderCode = 0 | 1 | 2
 
-/** 后台角色：admin 管理员（可删除、导出） / viewer 查看员（只读） */
-export type AdminRole = 'admin' | 'viewer'
+/**
+ * 用户角色（简化版）：
+ *   username === 'admin' 即为管理员，其余账号均为普通用户。
+ *   仅用于前端展示标签和后端统一判断。
+ */
+export type UserRole = 'admin' | 'user'
 
 /** 后台登录用户（与前端 AdminUser 一致） */
 export interface AdminUser {
   id: string
   username: string
   name: string
-  role: AdminRole
+  role: UserRole
 }
+
+// ===========================================================================
+// 组件字典：H5 表单可配置的 10 种组件（固定枚举，后端与前端共用）
+// ===========================================================================
+
+/** 表单组件 ID（固定枚举：1-8 + 10，共 9 项） */
+export type ComponentId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 10
+
+/** 组件字典项 */
+export interface ComponentDictItem {
+  id: ComponentId
+  /** 中文名称 */
+  label: string
+  /** 对应后端字段（方便校验时查表） */
+  field: string
+}
+
+/** 固定 9 种组件字典（导出供前后端共用） */
+export const COMPONENT_DICT: Record<ComponentId, ComponentDictItem> = {
+  1: { id: 1, label: '姓名', field: 'parent_name' },
+  2: { id: 2, label: '家长姓名', field: 'parent_name' },
+  3: { id: 3, label: '手机号', field: 'parent_mobile' },
+  4: { id: 4, label: '家长手机号', field: 'parent_mobile' },
+  5: { id: 5, label: '年龄', field: 'parent_age' },
+  6: { id: 6, label: '家长年龄', field: 'parent_age' },
+  7: { id: 7, label: '性别', field: 'parent_gender' },
+  8: { id: 8, label: '家长性别', field: 'parent_gender' },
+  10: { id: 10, label: '孩子列表', field: 'children' }
+} as const
+
+// ===========================================================================
+// 用户管理
+// ===========================================================================
+
+/** 用户列表项（不含密码） */
+export interface UserListItem {
+  id: string
+  username: string
+  name: string
+  /** admin 账号返回 admin，其余返回 user */
+  role: UserRole
+  isActive: boolean
+  lastLoginAt?: string
+  createdAt: string
+}
+
+/** 新增用户入参（服务层已校验） */
+export interface CreateUserInput {
+  username: string
+  password: string
+  name: string
+}
+
+// ===========================================================================
+// 营销活动
+// ===========================================================================
+
+/** 营销活动主表列表项 */
+export interface ActivityListItem {
+  id: string
+  name: string
+  /** 营销人员用户 ID */
+  userId: string
+  /** 营销人员名称（JOIN users.name 得来） */
+  userName: string
+  logoUrl: string
+  companyName: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** 营销活动表单组件配置 */
+export interface ActivityFieldConfig {
+  id: string
+  componentId: ComponentId
+  isRequired: boolean
+}
+
+/** 营销活动详情（主表 + 组件配置，供后台查看和 H5 渲染） */
+export interface ActivityDetail {
+  id: string
+  name: string
+  userId: string
+  userName: string
+  logoUrl: string
+  companyName: string
+  createdAt: string
+  updatedAt: string
+  /** 表单组件配置列表，按创建顺序返回 */
+  fields: ActivityFieldConfig[]
+}
+
+/** 创建营销活动入参（服务层已校验） */
+export interface CreateActivityInput {
+  name: string
+  userId: string
+  logoUrl: string
+  companyName: string
+  /** 组件配置列表（至少 1 个） */
+  fields: Array<{
+    componentId: ComponentId
+    isRequired: boolean
+  }>
+}
+
+// ===========================================================================
+// H5 批量提交（家长 + 多条孩子）
+// ===========================================================================
+
+/** H5 单个人员提交项（家长或孩子通用） */
+export interface PersonSubmissionInput {
+  name: string
+  mobile: string
+  gender: GenderCode
+  age?: number
+  /** TRUE 为孩子，FALSE 为家长；孩子记录入库后绑定家长 parent_entry_id */
+  isChild: boolean
+}
+
+/** H5 批量提交整体入参（服务层已校验） */
+export interface BatchSubmitInput {
+  /** 营销活动 ID（必填，确定活动上下文） */
+  activityId: string
+  /** 家长 + 孩子合并列表，家长记录在前（或 isChild=false） */
+  persons: PersonSubmissionInput[]
+  /** 幂等键 */
+  requestId: string
+  /** 隐私同意（后端强校验） */
+  agreePolicy: boolean
+}
+
+// ===========================================================================
+// 提交记录（保留旧结构，扩展营销活动关联字段）
+// ===========================================================================
 
 /** 单条提交记录（后台列表 / 详情读取结构） */
 export interface SubmissionRecord {
@@ -32,6 +170,14 @@ export interface SubmissionRecord {
   requestId: string
   /** 服务端落库时间，ISO 8601（UTC） */
   submittedAt: string
+  /** 新增：是否孩子记录 */
+  isChild?: boolean
+  /** 新增：关联家长的 recordId */
+  parentRecordId?: string
+  /** 新增：所属营销活动 ID */
+  marketingActivityId?: string
+  /** 新增：所属营销人员 ID */
+  marketingUserId?: string
 }
 
 /** 列表筛选条件（导出接口复用同一套条件） */
@@ -41,6 +187,8 @@ export interface SubmissionFilter {
   channel?: string
   startDate?: string
   endDate?: string
+  /** 新增：按营销活动筛选（活动 ID 字符串，后台传参） */
+  activityId?: string
 }
 
 /** 分页结果（与前端 PageResult 一致） */
@@ -50,6 +198,10 @@ export interface PageResult<T> {
   page: number
   pageSize: number
 }
+
+// ===========================================================================
+// 统计
+// ===========================================================================
 
 /** 当日扫码数量 */
 export interface TodayScanStat {

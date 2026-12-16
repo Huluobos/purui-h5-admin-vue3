@@ -3,9 +3,11 @@ import express, { type Express } from 'express'
 import { env } from './config/env'
 import { errorHandler, notFoundHandler } from './middleware/error-handler'
 import { requestLogger } from './middleware/request-logger'
+import adminActivitiesRouter from './routes/admin-activities.routes'
 import adminAuthRouter from './routes/admin-auth.routes'
 import adminStatsRouter from './routes/admin-stats.routes'
 import adminSubmissionsRouter from './routes/admin-submissions.routes'
+import adminUsersRouter from './routes/admin-users.routes'
 import entryRouter from './routes/entry.routes'
 import { ApiError, ErrorCode } from './utils/errors'
 import { sendSuccess } from './utils/response'
@@ -56,10 +58,14 @@ export function createApp(): Express {
     sendSuccess(res, { status: 'ok', serverTime: new Date().toISOString() })
   })
 
+  // H5 接口（无需登录）
   app.use('/entry', entryRouter)
+  // 后台接口（鉴权在各自路由内部）
   app.use('/admin/auth', adminAuthRouter)
   app.use('/admin/submissions', adminSubmissionsRouter)
   app.use('/admin/stats', adminStatsRouter)
+  app.use('/admin/users', adminUsersRouter)
+  app.use('/admin/activities', adminActivitiesRouter)
 
   // 404 与统一错误处理必须放在所有路由之后
   app.use(notFoundHandler)

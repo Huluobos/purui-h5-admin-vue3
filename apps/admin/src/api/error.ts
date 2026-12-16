@@ -1,20 +1,28 @@
 /**
- * 业务错误码约定
+ * 业务错误码约定（与后端 apps/server/src/utils/errors.ts 完全对齐）
  *
- * 项目1 H5 提交接口与后台管理接口共用同一套错误码，
  * 前端统一读取响应体中的 code 判断失败原因，不要在页面里硬编码魔法数字。
+ * 新增活动、用户管理等场景使用的错误码一并补齐。
  */
 export const API_ERROR_CODES = {
   /** 成功 */
   SUCCESS: 0,
   /** 参数校验失败（缺字段、格式不正确等） */
   INVALID_PARAMS: 40001,
-  /** 手机号已提交过（提交表单时的重复校验） */
-  MOBILE_DUPLICATED: 40901,
   /** 未登录或令牌失效 */
   UNAUTHORIZED: 40101,
-  /** 记录不存在或已被删除 */
+  /** 账号或密码错误（登录时使用） */
+  LOGIN_FAILED: 40102,
+  /** 已登录但无操作权限 */
+  FORBIDDEN: 40301,
+  /** 记录不存在（提交记录、用户通用） */
   RECORD_NOT_FOUND: 40401,
+  /** 营销活动不存在或已关闭 */
+  ACTIVITY_NOT_FOUND: 40402,
+  /** 手机号重复（提交表单） */
+  MOBILE_DUPLICATED: 40901,
+  /** 账号已存在（新增用户时账号重复） */
+  ACCOUNT_EXISTED: 40902,
   /** 服务器内部错误 */
   SERVER_ERROR: 50000
 } as const

@@ -62,6 +62,13 @@ export default defineConfig(({ mode }) => {
       sourcemap: false,
       // 单 chunk 体积告警阈值（单位 KB）
       chunkSizeWarningLimit: 800
+    },
+    // 单元测试：纯 TS 工具函数测试，无需 DOM
+    test: {
+      environment: 'node',
+      include: ['src/**/*.test.ts'],
+      globals: true,
+      typecheck: false
     }
   }
 })

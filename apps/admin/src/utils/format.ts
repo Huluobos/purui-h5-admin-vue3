@@ -30,12 +30,13 @@ export function maskPhone(mobile?: string): string {
 export function formatGender(gender: GenderCode): string {
   if (gender === 1) return '男'
   if (gender === 2) return '女'
-  return '未知'
+  return '-'
+
 }
 
 /** 渠道编码转中文，未收录的编码原样展示，便于发现后端新增渠道 */
 export function formatChannel(channel?: string): string {
-  if (!channel) return '未知'
+  if (!channel) return '-'
   return CHANNEL_LABELS[channel] ?? channel
 }
 

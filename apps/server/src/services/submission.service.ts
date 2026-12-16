@@ -5,7 +5,7 @@ import {
   listEntriesForExport,
   softDeleteEntry
 } from '../repositories/entries.repository'
-import { insertAuditLogSafely } from '../repositories/admins.repository'
+import { insertAuditLogSafely } from '../repositories/users.repository'
 import type {
   AdminUser,
   PageResult,
@@ -57,8 +57,8 @@ export async function deleteSubmission(
   }
 
   await insertAuditLogSafely({
-    adminId: Number(admin.id),
-    adminUsername: admin.username,
+    userId: Number(admin.id),
+    username: admin.username,
     action: 'delete_record',
     targetType: 'entry',
     targetId: recordId,
@@ -98,8 +98,8 @@ export async function exportSubmissions(
   const filename = `提交记录_${formatCompactTimestamp(new Date(), env.appTimezone)}.csv`
 
   await insertAuditLogSafely({
-    adminId: Number(admin.id),
-    adminUsername: admin.username,
+    userId: Number(admin.id),
+    username: admin.username,
     action: 'export_records',
     targetType: 'entry',
     detail: { filters: filter, count: records.length },

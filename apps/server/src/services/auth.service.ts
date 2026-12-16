@@ -1,13 +1,12 @@
 import { env } from '../config/env'
 import {
   createSession,
-  findAdminByUsername,
+  findUserByUsername,
   insertAuditLogSafely,
   revokeSession,
-  updateLastLogin,
-  type AdminRow
-} from '../repositories/admins.repository'
-import type { AdminUser, LoginResult } from '../types/domain'
+  updateLastLogin
+} from '../repositories/users.repository'
+import type { AdminUser, LoginResult, UserRole } from '../types/domain'
 import { ApiError, ErrorCode } from '../utils/errors'
 import { logger } from '../utils/logger'
 import { verifyPassword } from '../utils/password'
@@ -19,13 +18,17 @@ interface AuthContext {
   userAgent: string
 }
 
-/** 数据库行 → 前端 AdminUser（id 统一为字符串） */
-function toAdminUser(row: AdminRow): AdminUser {
+/**
+ * 数据库行 → 前端 AdminUser（id 统一为字符串）
+ * 权限简化：username === 'admin' 即管理员，其余为普通用户。
+ */
+function toAdminUser(row: { id: number; username: string; name: string }): AdminUser {
+  const role: UserRole = row.username === 'admin' ? 'admin' : 'user'
   return {
     id: String(row.id),
     username: row.username,
     name: row.name,
-    role: row.role
+    role
   }
 }
 
@@ -38,10 +41,10 @@ export async function login(
   password: string,
   context: AuthContext
 ): Promise<LoginResult> {
-  const admin = await findAdminByUsername(username)
-  const passwordMatched = admin ? await verifyPassword(password, admin.password_hash) : false
+  const user = await findUserByUsername(username)
+  const passwordMatched = user ? await verifyPassword(password, user.password_hash) : false
 
-  if (!admin || !admin.is_active || !passwordMatched) {
+  if (!user || !user.is_active || !passwordMatched) {
     logger.warn({ username, ip: context.ip }, '后台登录失败：账号或密码错误')
     throw new ApiError(ErrorCode.LOGIN_FAILED, '账号或密码错误')
   }
@@ -51,23 +54,23 @@ export async function login(
   const expiresAt = new Date(Date.now() + env.sessionTtlHours * 60 * 60 * 1000)
 
   await createSession({
-    adminId: admin.id,
+    userId: user.id,
     tokenHash,
     expiresAt,
     ip: context.ip,
     userAgent: context.userAgent
   })
-  await updateLastLogin(admin.id)
+  await updateLastLogin(user.id)
   await insertAuditLogSafely({
-    adminId: admin.id,
-    adminUsername: admin.username,
+    userId: user.id,
+    username: user.username,
     action: 'login',
     ip: context.ip,
     userAgent: context.userAgent
   })
 
-  logger.info({ adminId: admin.id, username: admin.username, role: admin.role }, '后台登录成功')
-  return { token, user: toAdminUser(admin) }
+  logger.info({ userId: user.id, username: user.username }, '后台登录成功')
+  return { token, user: toAdminUser(user) }
 }
 
 /** 退出登录：吊销当前会话令牌 */
@@ -78,11 +81,11 @@ export async function logout(
 ): Promise<void> {
   await revokeSession(tokenHash)
   await insertAuditLogSafely({
-    adminId: Number(admin.id),
-    adminUsername: admin.username,
+    userId: Number(admin.id),
+    username: admin.username,
     action: 'logout',
     ip: context.ip,
     userAgent: context.userAgent
   })
-  logger.info({ adminId: admin.id, username: admin.username }, '后台账号已退出登录')
+  logger.info({ userId: admin.id, username: admin.username }, '后台账号已退出登录')
 }

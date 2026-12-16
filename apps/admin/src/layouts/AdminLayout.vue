@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, DataLine, Expand, Fold, SwitchButton, Tickets } from '@element-plus/icons-vue'
+import { ArrowDown, DataLine, Expand, Fold, SwitchButton, Tickets, Promotion, User } from '@element-plus/icons-vue'
 import { appConfig } from '@/config'
 import { useAuthStore } from '@/stores/auth'
 
@@ -93,6 +93,15 @@ async function handleCommand(command: string): Promise<void> {
         <el-menu-item index="/submissions">
           <el-icon><Tickets /></el-icon>
           <template #title>提交记录</template>
+        </el-menu-item>
+        <el-menu-item index="/activities">
+          <el-icon><Promotion /></el-icon>
+          <template #title>营销活动</template>
+        </el-menu-item>
+        <!-- 用户管理仅 admin 账号可见，避免非管理员看到无权访问的菜单 -->
+        <el-menu-item v-if="authStore.isAdmin" index="/users">
+          <el-icon><User /></el-icon>
+          <template #title>用户管理</template>
         </el-menu-item>
       </el-menu>
 

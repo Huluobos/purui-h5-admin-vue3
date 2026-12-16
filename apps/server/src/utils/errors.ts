@@ -15,12 +15,16 @@ export const ErrorCode = {
   UNAUTHORIZED: 40101,
   /** 账号或密码错误 */
   LOGIN_FAILED: 40102,
-  /** 已登录但无操作权限（如查看员删除、导出） */
+  /** 已登录但无操作权限（如非管理员删除用户、查看员导出） */
   FORBIDDEN: 40301,
   /** 接口路径不存在 */
   ROUTE_NOT_FOUND: 40400,
-  /** 记录不存在或已被删除 */
+  /** 记录不存在或已被删除（营销活动、用户、提交记录通用） */
   RECORD_NOT_FOUND: 40401,
+  /** 活动不存在（H5 按 activityId 取表单配置时返回） */
+  ACTIVITY_NOT_FOUND: 40402,
+  /** 账号已存在（新增用户时账号重复） */
+  ACCOUNT_EXISTED: 40902,
   /** 服务端内部错误 */
   SERVER_ERROR: 50000
 } as const
@@ -43,6 +47,8 @@ const HTTP_STATUS_BY_CODE: Record<number, number> = {
   [ErrorCode.FORBIDDEN]: 200,
   [ErrorCode.ROUTE_NOT_FOUND]: 404,
   [ErrorCode.RECORD_NOT_FOUND]: 200,
+  [ErrorCode.ACTIVITY_NOT_FOUND]: 200,
+  [ErrorCode.ACCOUNT_EXISTED]: 200,
   [ErrorCode.SERVER_ERROR]: 500
 }
 

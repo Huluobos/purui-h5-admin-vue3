@@ -24,7 +24,21 @@ const FIELD_LABELS: Record<string, string> = {
   endDate: '结束日期',
   username: '账号',
   password: '密码',
-  recordId: '记录编号'
+  recordId: '记录编号',
+  // 营销活动相关
+  activityId: '营销活动 ID',
+  activityName: '活动名称',
+  userId: '营销人员',
+  logoUrl: '宣发 logo',
+  companyName: '宣发企业',
+  fields: '表单组件配置',
+  componentId: '组件类型',
+  isRequired: '是否必填',
+  // 批量提交
+  persons: '人员列表',
+  isChild: '是否孩子',
+  // 用户管理
+  newPassword: '新密码'
 }
 
 /** 取错误信息里的字段名（优先最内层字段） */
