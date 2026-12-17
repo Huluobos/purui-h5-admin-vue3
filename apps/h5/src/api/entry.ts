@@ -5,7 +5,7 @@ import type {
   MarketingActivity
 } from '@/types/entry'
 import { request } from './http'
-import { buildMockActivity, mockBatchSubmit, mockSingleSubmit } from './mock'
+import { buildMockActivity, mockBatchSubmit, mockSingleSubmit, mockRevokeBatch } from './mock'
 
 /**
  * H5 侧营销活动 + 批量提交接口
@@ -28,6 +28,23 @@ export async function submitBatch(payload: BatchSubmitPayload): Promise<BatchSub
   if (appConfig.useMock) return mockBatchSubmit(payload)
   return request<BatchSubmitResult>({
     url: '/entry/submit-batch',
+    method: 'POST',
+    data: payload
+  })
+}
+
+/**
+ * 用户撤销整批提交（点击"再次提交"按钮触发）
+ * - 按批次幂等键软删后端记录（deleted_at 非空，deleted_by 留空表示用户自删）；
+ * - 撤销后同手机号可以重新提交。
+ */
+export async function revokeBatch(payload: {
+  activityId: string
+  requestId: string
+}): Promise<{ deletedCount: number }> {
+  if (appConfig.useMock) return mockRevokeBatch(payload)
+  return request<{ deletedCount: number }>({
+    url: '/entry/revoke-batch',
     method: 'POST',
     data: payload
   })

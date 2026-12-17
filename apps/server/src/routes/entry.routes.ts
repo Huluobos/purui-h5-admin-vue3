@@ -1,7 +1,9 @@
 import { Router } from 'express'
 import { z } from 'zod'
+import { softDeleteBatchByScene } from '../repositories/entries.repository'
 import { submitBatch, submitEntry } from '../services/entry.service'
 import { getActivityDetail } from '../services/marketing.service'
+import { ApiError, ErrorCode } from '../utils/errors'
 import type { GenderCode } from '../types/domain'
 import { asyncHandler } from '../utils/async-handler'
 import { getRequestMeta } from '../utils/request-meta'
@@ -181,6 +183,45 @@ router.post(
       getRequestMeta(req)
     )
     sendSuccess(res, records, '提交成功')
+  })
+)
+
+// ===========================================================================
+// H5：用户自删整个批次（点击"再次提交"触发）
+// ===========================================================================
+
+/**
+ * 用户撤销自己的整批提交。
+ * - 客户端传 activityId + 当初提交时的 batchRequestId（= entries.scene）；
+ * - 后端按 scene 把同批次全部记录软删：deleted_at = now()，deleted_by = NULL（NULL 表示用户自删，后台删除会填管理员账号）；
+ * - 软删后同活动不再命中手机号唯一约束和幂等约束，用户重新提交可落新记录；
+ * - 返回 deletedCount 表示本次软删的行数；如果是 0 则表示该批次已被软删过或从未提交。
+ */
+const revokeBatchSchema = z.object({
+  activityId: trimmedRequiredString(32),
+  // 批次幂等键（批量提交时前端生成的 batchRequestId），存入 entries.scene 字段
+  requestId: trimmedRequiredString(64)
+})
+
+router.post(
+  '/revoke-batch',
+  asyncHandler(async (req, res) => {
+    const payload = parseInput(revokeBatchSchema, req.body)
+
+    // 活动必须存在（用户撤销时活动可能已关闭）——只校验存在性，不校验未关闭
+    // 复用 resolveActivityForSubmit 或简单查一下即可，这里简单查
+    const { findActivityForSubmit } = await import('../repositories/activities.repository')
+    const act = await findActivityForSubmit(Number(payload.activityId))
+    if (!act) {
+      throw new ApiError(ErrorCode.ACTIVITY_NOT_FOUND, '活动不存在或已关闭')
+    }
+
+    const deletedCount = await softDeleteBatchByScene(payload.requestId)
+    if (deletedCount === 0) {
+      throw new ApiError(ErrorCode.RECORD_NOT_FOUND, '未找到可撤销的提交记录（可能已撤销或从未提交过）')
+    }
+
+    sendSuccess(res, { deletedCount }, '撤销成功')
   })
 )
 

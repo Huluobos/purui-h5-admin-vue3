@@ -10,10 +10,11 @@ import { formatDateTime } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
 
 /**
- * 用户管理页面（仅 admin 账号可访问）
+ * 用户管理页面（仅管理员可访问，路由守卫已拦截普通用户）
  *
- * 功能：用户列表、关键词搜索、新增用户、删除用户、修改 admin 账号密码。
- * admin 账号禁止删除；非 admin 账号通过路由守卫已被拦截，无需前端二次判断。
+ * 功能：用户列表、关键词搜索、新增用户（默认密码 123456）、
+ *       删除用户、重置任意用户密码（管理员免原密码）。
+ * admin 账号禁止删除。
  */
 
 interface FilterState {
@@ -25,6 +26,8 @@ const list = ref<UserListItem[]>([])
 const loading = ref(false)
 /** 正在删除的用户 ID：仅让当前行按钮显示 loading */
 const deletingId = ref('')
+/** 正在重置密码的用户 ID：仅让当前行按钮显示 loading */
+const resettingId = ref('')
 const authStore = useAuthStore()
 
 // ---------- 新增用户弹窗 ----------
@@ -32,26 +35,25 @@ const dialogVisible = ref(false)
 const dialogLoading = ref(false)
 interface FormState {
   username: string
-  password: string
   name: string
 }
-const form = reactive<FormState>({ username: '', password: '', name: '' })
+const form = reactive<FormState>({ username: '', name: '' })
 const formRef = ref()
 const formRules = {
   username: [
     { required: true, message: '请输入账号', trigger: 'blur' },
     { min: 3, max: 64, message: '账号长度 3–64 个字符', trigger: 'blur' }
   ],
-  password: [
-    { required: true, message: '请输入密码', trigger: 'blur' },
-    { min: 6, message: '密码至少 6 位', trigger: 'blur' }
-  ],
   name: [{ required: true, message: '请输入姓名', trigger: 'blur' }]
 }
 
-// ---------- 修改 admin 密码弹窗 ----------
+// ---------- 重置密码弹窗（管理员重置任意用户密码，免原密码） ----------
 const pwdDialogVisible = ref(false)
 const pwdDialogLoading = ref(false)
+/** 当前要重置密码的用户 ID */
+const pwdTargetId = ref('')
+/** 当前要重置密码的用户名（用于弹窗标题） */
+const pwdTargetName = ref('')
 interface PwdFormState {
   newPassword: string
   confirmPassword: string
@@ -80,37 +82,39 @@ const pwdFormRules = {
   ]
 }
 
-function openChangePassword(): void {
+/** 打开重置密码弹窗（管理员，免原密码） */
+function openResetPassword(row: UserListItem): void {
+  pwdTargetId.value = row.id
+  pwdTargetName.value = `${row.name}（${row.username}）`
   pwdForm.newPassword = ''
   pwdForm.confirmPassword = ''
   pwdDialogVisible.value = true
   pwdFormRef.value?.clearValidate()
 }
 
-async function handleChangePasswordSubmit(): Promise<void> {
+async function handleResetPasswordSubmit(): Promise<void> {
   if (!pwdFormRef.value) return
   try {
     await pwdFormRef.value.validate()
   } catch {
     return
   }
-  const adminId = authStore.user?.id
-  if (!adminId) {
-    ElMessage.error('登录态异常，请刷新后重试')
-    return
-  }
+  resettingId.value = pwdTargetId.value
   pwdDialogLoading.value = true
   try {
-    await changePassword(adminId, pwdForm.newPassword)
-    ElMessage.success('密码修改成功，即将跳转登录页')
+    await changePassword(pwdTargetId.value, { newPassword: pwdForm.newPassword })
+    ElMessage.success('密码重置成功')
     pwdDialogVisible.value = false
-    // 清理本地登录态并通知应用跳转登录页
-    authStore.clearSession()
-    window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT))
+    // 如果重置的是管理员自己，也要强制重新登录
+    if (pwdTargetId.value === authStore.user?.id) {
+      authStore.clearSession()
+      window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT))
+    }
   } catch (error) {
-    ElMessage.error((error as Error).message || '密码修改失败')
+    ElMessage.error((error as Error).message || '密码重置失败')
   } finally {
     pwdDialogLoading.value = false
+    resettingId.value = ''
   }
 }
 
@@ -139,7 +143,6 @@ function handleReset(): void {
 
 function openCreate(): void {
   form.username = ''
-  form.password = ''
   form.name = ''
   dialogVisible.value = true
   formRef.value?.clearValidate()
@@ -152,15 +155,15 @@ async function handleCreateSubmit(): Promise<void> {
   } catch {
     return
   }
+  // 后端给默认密码 123456，前端不传 password
   const payload: CreateUserPayload = {
     username: form.username.trim(),
-    password: form.password,
     name: form.name.trim()
   }
   dialogLoading.value = true
   try {
     await createUser(payload)
-    ElMessage.success('新增用户成功')
+    ElMessage.success('新增用户成功，默认密码 123456')
     dialogVisible.value = false
     await load()
   } catch (error) {
@@ -216,7 +219,7 @@ async function handleDelete(id: string, name: string, username: string): Promise
     <div class="page-head">
       <div>
         <h2 class="page-head__title">用户管理</h2>
-        <p class="page-head__desc">管理后台登录账号与营销人员（仅 admin 可新增/删除）。</p>
+        <p class="page-head__desc">管理后台登录账号与营销人员（仅管理员可新增/删除/重置密码）。</p>
       </div>
       <div class="page-head__actions">
         <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
@@ -247,6 +250,7 @@ async function handleDelete(id: string, name: string, username: string): Promise
     <!-- 列表 -->
     <section class="panel">
       <el-table v-loading="loading" :data="list" row-key="id" stripe>
+        <el-table-column prop="id" label="用户 ID" width="90" />
         <el-table-column prop="username" label="账号" width="160" show-overflow-tooltip />
         <el-table-column prop="name" label="姓名" width="120" show-overflow-tooltip />
         <el-table-column label="角色" width="100">
@@ -275,24 +279,27 @@ async function handleDelete(id: string, name: string, username: string): Promise
         <el-table-column label="创建时间" width="180">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="160" fixed="right">
+        <el-table-column label="操作" width="180" fixed="right">
           <template #default="{ row }">
-            <template v-if="row.username === 'admin'">
-              <el-button link type="primary" :icon="Lock" @click="openChangePassword">
-                修改密码
-              </el-button>
-            </template>
-            <template v-else>
-              <el-button
-                link
-                type="danger"
-                :icon="Delete"
-                :loading="deletingId === row.id"
-                @click="handleDelete(row.id, row.name, row.username)"
-              >
-                删除
-              </el-button>
-            </template>
+            <el-button
+              link
+              type="primary"
+              :icon="Lock"
+              :loading="resettingId === row.id"
+              @click="openResetPassword(row as UserListItem)"
+            >
+              重置密码
+            </el-button>
+            <el-button
+              v-if="row.username !== 'admin'"
+              link
+              type="danger"
+              :icon="Delete"
+              :loading="deletingId === row.id"
+              @click="handleDelete(row.id as string, row.name as string, row.username as string)"
+            >
+              删除
+            </el-button>
           </template>
         </el-table-column>
 
@@ -309,6 +316,13 @@ async function handleDelete(id: string, name: string, username: string): Promise
       width="460px"
       :close-on-click-modal="false"
     >
+      <el-alert
+        type="info"
+        show-icon
+        :closable="false"
+        title="新增用户默认密码为 123456，首次登录后可自行修改。"
+        style="margin-bottom: 16px"
+      />
       <el-form
         ref="formRef"
         :model="form"
@@ -318,15 +332,6 @@ async function handleDelete(id: string, name: string, username: string): Promise
       >
         <el-form-item label="账号" prop="username">
           <el-input v-model="form.username" placeholder="3–64 字符" maxlength="64" show-word-limit />
-        </el-form-item>
-        <el-form-item label="密码" prop="password">
-          <el-input
-            v-model="form.password"
-            type="password"
-            show-password
-            placeholder="至少 6 位"
-            maxlength="128"
-          />
         </el-form-item>
         <el-form-item label="姓名" prop="name">
           <el-input v-model="form.name" placeholder="用户真实姓名" maxlength="64" show-word-limit />
@@ -340,10 +345,10 @@ async function handleDelete(id: string, name: string, username: string): Promise
       </template>
     </el-dialog>
 
-    <!-- 修改 admin 密码弹窗 -->
+    <!-- 管理员重置任意用户密码弹窗（免原密码） -->
     <el-dialog
       v-model="pwdDialogVisible"
-      title="修改 admin 密码"
+      :title="`重置密码：${pwdTargetName}`"
       width="420px"
       :close-on-click-modal="false"
     >
@@ -351,7 +356,9 @@ async function handleDelete(id: string, name: string, username: string): Promise
         type="warning"
         show-icon
         :closable="false"
-        title="修改后当前及所有设备上的 admin 登录状态将失效，请使用新密码重新登录。"
+        :title="`重置后该用户当前及所有设备上的登录状态将失效，需使用新密码重新登录。${
+          pwdTargetId === authStore.user?.id ? '（当前账号）' : ''
+        }`"
         style="margin-bottom: 16px"
       />
       <el-form
@@ -382,8 +389,8 @@ async function handleDelete(id: string, name: string, username: string): Promise
       </el-form>
       <template #footer>
         <el-button @click="pwdDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="pwdDialogLoading" @click="handleChangePasswordSubmit">
-          确认修改
+        <el-button type="primary" :loading="pwdDialogLoading" @click="handleResetPasswordSubmit">
+          确认重置
         </el-button>
       </template>
     </el-dialog>

@@ -60,23 +60,48 @@ type EntryRow = {
   channel: string
   scene: string
   request_id: string
+  agree_policy: boolean
+  source_ip: string | null
+  user_agent: string | null
   submitted_at: Date
+  created_at: Date
+  updated_at: Date
+  deleted_at: Date | null
+  deleted_by: string | null
   is_child: boolean
   parent_entry_id: number | null
   parent_record_id: string | null
   marketing_activity_id: number | null
   marketing_user_id: number | null
+  // 联表字段：活动名称、宣发企业、营销人员名称
+  activity_name: string | null
+  company_name: string | null
+  marketer_name: string | null
 }
 
-/** 查询列，与 mapEntry 一一对应（含 LEFT JOIN 拿 parent 的 record_id） */
+/** 查询列，与 mapEntry 一一对应
+ * 含 3 个 LEFT JOIN：
+ *   - p   →  parent entries（家长 record_id）
+ *   - act →  marketing_activities（活动名称、宣发企业）
+ *   - m   →  marketing_users（营销人员名称）
+ */
 const ENTRY_COLUMNS = `
   e.id, e.record_id, e.name, e.mobile, e.gender, e.age, e.channel, e.scene,
-  e.request_id, e.submitted_at, e.is_child, e.parent_entry_id,
-  p.record_id AS parent_record_id, e.marketing_activity_id, e.marketing_user_id
+  e.request_id, e.agree_policy, e.source_ip, e.user_agent,
+  e.submitted_at, e.created_at, e.updated_at, e.deleted_at, e.deleted_by,
+  e.is_child, e.parent_entry_id,
+  p.record_id AS parent_record_id, e.marketing_activity_id, e.marketing_user_id,
+  act.name AS activity_name, act.company_name AS company_name,
+  m.name AS marketer_name
 `
 
-/** 主表 FROM 子句，带 LEFT JOIN 方便同时查 parent_record_id */
-const ENTRY_FROM = `entries e LEFT JOIN entries p ON p.id = e.parent_entry_id`
+/** 主表 FROM 子句，带 3 个 LEFT JOIN */
+const ENTRY_FROM = `
+  entries e
+  LEFT JOIN entries p ON p.id = e.parent_entry_id
+  LEFT JOIN marketing_activities act ON act.id = e.marketing_activity_id AND act.deleted_at IS NULL
+  LEFT JOIN marketing_users m ON m.id = e.marketing_user_id AND m.deleted_at IS NULL
+`
 
 /** 数据库行 → 接口返回结构（驼峰） */
 function mapEntry(row: EntryRow): SubmissionRecord {
@@ -89,11 +114,23 @@ function mapEntry(row: EntryRow): SubmissionRecord {
     channel: row.channel,
     scene: row.scene,
     requestId: row.request_id,
+    // 合规字段
+    agreePolicy: row.agree_policy,
+    ...(row.source_ip ? { sourceIp: row.source_ip } : {}),
+    ...(row.user_agent ? { userAgent: row.user_agent } : {}),
     submittedAt: row.submitted_at.toISOString(),
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
+    ...(row.deleted_at ? { deletedAt: row.deleted_at.toISOString() } : {}),
+    ...(row.deleted_by ? { deletedBy: row.deleted_by } : {}),
     ...(row.is_child ? { isChild: true } : {}),
     ...(row.parent_record_id ? { parentRecordId: row.parent_record_id } : {}),
     ...(row.marketing_activity_id ? { marketingActivityId: String(row.marketing_activity_id) } : {}),
-    ...(row.marketing_user_id ? { marketingUserId: String(row.marketing_user_id) } : {})
+    ...(row.marketing_user_id ? { marketingUserId: String(row.marketing_user_id) } : {}),
+    // 联表得到的名称字段（活动名称、宣发企业、营销人员名称）
+    ...(row.activity_name ? { activityName: row.activity_name } : {}),
+    ...(row.company_name ? { enterpriseName: row.company_name } : {}),
+    ...(row.marketer_name ? { marketerName: row.marketer_name } : {})
   }
 }
 
@@ -281,13 +318,14 @@ export async function insertEntriesBatch(input: {
 // ===========================================================================
 
 /**
- * 按幂等键查询记录（包含已软删除记录）
- * 同一 requestId 的重复请求直接返回首次落库结果，不新增记录。
+ * 按幂等键查询记录（仅未删除记录）
+ * 软删除后同一 requestId 不再命中幂等，允许重新提交。
  */
 export async function findEntryByRequestId(requestId: string): Promise<SubmissionRecord | null> {
   const { rows } = await pool.query<EntryRow>(
     `SELECT ${ENTRY_COLUMNS} FROM ${ENTRY_FROM}
-      WHERE e.request_id = $1 LIMIT 1`,
+      WHERE e.request_id = $1 AND e.deleted_at IS NULL
+      LIMIT 1`,
     [requestId]
   )
   const row = rows[0]
@@ -350,7 +388,7 @@ export async function findActiveEntryByRecordId(recordId: string): Promise<Submi
 }
 
 /**
- * 软删除单条记录
+ * 软删除单条记录（后台管理员操作，deleted_by 记录操作账号）
  * 只允许删除未删除记录，返回是否命中，避免重复删除造成误判。
  */
 export async function softDeleteEntry(recordId: string, deletedBy: string): Promise<boolean> {
@@ -361,6 +399,36 @@ export async function softDeleteEntry(recordId: string, deletedBy: string): Prom
     [recordId, deletedBy]
   )
   return (result.rowCount ?? 0) > 0
+}
+
+/**
+ * 按批次软删除整个批次（用户点击"再次提交"触发，免登录）
+ * deleted_by 留 NULL，表示由用户自删而非管理后台删除。
+ * scene 在批量提交时存的是 batchRequestId。
+ * 返回被软删的条数，0 表示没找到该批次（已经删过 / 根本没提交过）。
+ */
+export async function softDeleteBatchByScene(scene: string): Promise<number> {
+  const result = await pool.query(
+    `UPDATE entries
+        SET deleted_at = now(), deleted_by = NULL, updated_at = now()
+      WHERE scene = $1 AND deleted_at IS NULL`,
+    [scene]
+  )
+  return result.rowCount ?? 0
+}
+
+/** 判断活动下是否还有未删除的提交记录（供 H5 首次进来判断是否已提交过） */
+export async function hasActiveEntryInActivity(activityId: string): Promise<boolean> {
+  const numericId = Number(activityId)
+  if (Number.isNaN(numericId)) return false
+  const { rows } = await pool.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM entries
+        WHERE marketing_activity_id = $1 AND deleted_at IS NULL
+     ) AS exists`,
+    [numericId]
+  )
+  return rows[0]?.exists === true
 }
 
 /** 按筛选条件查询全量记录（CSV 导出用） */

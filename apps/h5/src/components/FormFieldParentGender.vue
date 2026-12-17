@@ -17,7 +17,7 @@ const emit = defineEmits<{ (e: 'update:modelValue', v: GenderCode): void }>()
         class="gender-group"
         @update:model-value="emit('update:modelValue', $event as GenderCode)"
       >
-        <van-radio :name="0">保密</van-radio>
+        <!-- 默认值 0 仍表示保密，但 UI 不展示该选项 -->
         <van-radio :name="1">男</van-radio>
         <van-radio :name="2">女</van-radio>
       </van-radio-group>

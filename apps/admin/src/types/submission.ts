@@ -25,12 +25,16 @@ export type GenderCode = 0 | 1 | 2
 export interface SubmissionRecord {
   /** 记录主键，后台按此查询详情 */
   recordId: string
-  /** 姓名 */
+  /** 姓名（H5 提交原姓名，无「家长/孩子」前缀） */
   name: string
-  /** 手机号（11 位） */
+  /** 手机号（11 位，后台列表显示完整） */
   mobile: string
   /** 性别 */
   gender: GenderCode
+  /** 是否孩子：true 表示孩子记录；false 表示家长记录 */
+  isChild?: boolean
+  /** 关联家长的 recordId */
+  parentRecordId?: string
   /** 年龄（选填，1-120 的整数；未填写时后端不返回该字段） */
   age?: number
   /** 来源渠道，如 qr（扫码）、menu（公众号菜单） */
@@ -39,8 +43,32 @@ export interface SubmissionRecord {
   scene: string
   /** 幂等键：H5 一次表单会话生成一个，用于防止弱网重试产生重复记录 */
   requestId: string
+  /** 隐私合规：是否同意个人信息处理规则 */
+  agreePolicy?: boolean
+  /** 来源 IP */
+  sourceIp?: string
+  /** 来源浏览器 UA */
+  userAgent?: string
   /** 服务端落库时间（ISO 8601 字符串） */
   submittedAt: string
+  /** 数据库创建时间 */
+  createdAt?: string
+  /** 数据库更新时间 */
+  updatedAt?: string
+  /** 软删除时间（非空表示已被删除） */
+  deletedAt?: string
+  /** 执行删除的后台账号 */
+  deletedBy?: string
+  /** 所属营销活动 ID */
+  marketingActivityId?: string
+  /** 所属营销人员 ID */
+  marketingUserId?: string
+  /** 联表查询：活动名称 */
+  activityName?: string
+  /** 联表查询：宣发企业 */
+  enterpriseName?: string
+  /** 联表查询：营销人员姓名 */
+  marketerName?: string
 }
 
 /** 列表筛选条件（不含分页，导出接口复用同一套条件） */

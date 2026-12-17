@@ -1,58 +1,59 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { appConfig } from '@/config'
 
 /**
- * 页面头部：品牌 logo + 标题
+ * 页面头部：品牌 logo + 宣发企业名称
  * logo 使用外链地址（见 src/config），不打包进产物，减少首屏体积。
  */
 interface Props {
-  /** 副标题，默认展示应用标题 */
+  /** 宣发企业名称（副标题） */
   subtitle?: string
+  /** 宣发活动专属 logo URL，优先级高于 appConfig.logo */
+  logo?: string
 }
 
-withDefaults(defineProps<Props>(), {
-  subtitle: ''
+const props = withDefaults(defineProps<Props>(), {
+  subtitle: '',
+  logo: ''
 })
+
+/** logo 取值：活动专属 logo → 全局 appConfig.logo 兜底 */
+const displayLogo = computed(() => props.logo || appConfig.logo)
 </script>
 
 <template>
   <div class="brand">
-    <img class="brand__logo" :src="appConfig.logo" :alt="appConfig.title" />
-    <div class="brand__text">
-      <p class="brand__title">{{ appConfig.title }}</p>
-      <p v-if="subtitle" class="brand__subtitle">{{ subtitle }}</p>
-    </div>
+    <!-- logo 独占一行、居中、高度自适应 -->
+    <img class="brand__logo" :src="displayLogo" :alt="appConfig.title" />
+    <!-- 仅保留宣发企业名称（原项目名称已移除） -->
+    <p v-if="subtitle" class="brand__subtitle">{{ subtitle }}</p>
   </div>
 </template>
 
 <style scoped>
 .brand {
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 10px;
 }
 
 .brand__logo {
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
+  width: auto;
+  height: auto;
+  max-width: 200px;
+  max-height: 100px;
   object-fit: contain;
-  flex-shrink: 0;
   background-color: #fff;
 }
 
-.brand__title {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--color-text);
-  line-height: 1.3;
-}
-
 .brand__subtitle {
-  margin: 2px 0 0;
-  font-size: 12px;
-  color: var(--color-text-secondary);
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--color-text);
   line-height: 1.4;
+  text-align: center;
 }
 </style>

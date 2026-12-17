@@ -85,14 +85,22 @@ const mockRecords: SubmissionRecord[] = Array.from({ length: MOCK_TOTAL }, (_, i
   const daysAgo = Math.floor(Math.pow(random(), 1.8) * 30)
   const minutesAgo = Math.floor(random() * 24 * 60)
   const submittedAt = new Date(NOW - daysAgo * 86_400_000 - minutesAgo * 60_000).toISOString()
+  // 约 40% 记录是孩子（isChild=true），家长约 60%；孩子姓名加小字区分但不加前缀
+  const isChild = random() < 0.4
 
   return {
     recordId: `REC${String(index + 1).padStart(5, '0')}`,
     name: `${pick(SURNAMES)}${pick(GIVEN_NAMES)}`,
     mobile: `1${pick(['3', '5', '7', '8', '9'])}${String(Math.floor(random() * 1_000_000_000)).padStart(9, '0')}`,
     gender: pick(genderPool),
+    isChild,
     // 年龄为非必填项：约 75% 的记录填写，其余不返回该字段，验证前端空值展示
-    age: random() < 0.75 ? 18 + Math.floor(random() * 43) : undefined,
+    // 孩子（isChild=true）年龄集中在 6-18，家长集中在 25-60
+    age: random() < 0.75
+      ? isChild
+        ? 6 + Math.floor(random() * 13)
+        : 25 + Math.floor(random() * 36)
+      : undefined,
     channel: channel.value,
     scene: pick(channel.scenes),
     requestId: `req_${String(index + 1).padStart(5, '0')}_${Math.floor(random() * 1_000_000)}`,
@@ -508,6 +516,16 @@ export const mockApi = {
     }
     mockActivities[index] = updated
     return updated
+  },
+
+  /** 模拟软删除活动：从 mockActivities 数组里移除 */
+  async deleteActivity(activityId: string): Promise<void> {
+    await delay(200)
+    const index = mockActivities.findIndex((a) => a.id === activityId)
+    if (index === -1) {
+      throw new ApiBusinessError(API_ERROR_CODES.ACTIVITY_NOT_FOUND, '营销活动不存在或已删除')
+    }
+    mockActivities.splice(index, 1)
   },
 
   // =========================================================================

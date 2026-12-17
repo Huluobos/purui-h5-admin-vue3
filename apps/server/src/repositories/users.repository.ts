@@ -1,5 +1,6 @@
 import { pool } from '../db/pool'
 import type { UserListItem } from '../types/domain'
+import { verifyPassword } from '../utils/password'
 
 /**
  * 用户（users 表）数据访问层
@@ -305,6 +306,26 @@ export async function softDeleteUser(id: number): Promise<boolean> {
     [id]
   )
   return (result.rowCount ?? 0) > 0
+}
+
+// ===========================================================================
+// 密码修改辅助（服务层 changePassword 使用）
+// ===========================================================================
+
+/** 按 ID 查活跃用户（带密码哈希，普通用户改自己密码时校验原密码用） */
+export async function findUserByIdWithPassword(id: number): Promise<AdminRow | null> {
+  const { rows } = await pool.query<AdminRow>(
+    `SELECT ${AUTH_COLUMNS} FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
+    [id]
+  )
+  return rows[0] ?? null
+}
+
+/** 校验指定用户的密码是否正确（普通用户改自己密码时必须验证原密码） */
+export async function verifyPasswordForUser(id: number, password: string): Promise<boolean> {
+  const user = await findUserByIdWithPassword(id)
+  if (!user) return false
+  return verifyPassword(password, user.password_hash)
 }
 
 /** 判断是否 admin 账号（username === 'admin'） */

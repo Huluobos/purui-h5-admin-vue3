@@ -1,5 +1,5 @@
 import { appConfig } from '@/config'
-import type { CreateUserPayload, UserListItem } from '@/types/user'
+import type { ChangePasswordPayload, CreateUserPayload, UserListItem } from '@/types/user'
 import { cleanParams, request } from './http'
 import { mockApi } from './mock'
 
@@ -8,9 +8,11 @@ import { mockApi } from './mock'
  *
  * - GET    /admin/users?keyword=xxx       用户列表
  * - GET    /admin/users/search?keyword=x  用户模糊搜索（营销活动选营销人员用）
- * - POST   /admin/users                    新增用户（仅管理员）
+ * - POST   /admin/users                    新增用户（仅管理员，后端给默认密码 123456）
  * - DELETE /admin/users/:id                删除用户（仅管理员）
- * - POST   /admin/users/:id/password       修改 admin 账号自身密码（仅 admin）
+ * - POST   /admin/users/:id/password       修改密码
+ *     · 管理员 → 免原密码，可改任何人
+ *     · 普通用户 → 只能改自己，必须传 oldPassword
  */
 
 /** 用户列表 */
@@ -37,7 +39,7 @@ export function searchUsers(keyword: string): Promise<UserListItem[]> {
   })
 }
 
-/** 新增用户（仅管理员） */
+/** 新增用户（仅管理员；后端给默认密码 123456，前端不传密码） */
 export function createUser(payload: CreateUserPayload): Promise<UserListItem> {
   if (appConfig.useMock) {
     return mockApi.createUser(payload)
@@ -61,16 +63,21 @@ export function deleteUser(id: string): Promise<void> {
 }
 
 /**
- * 修改 admin 账号自身密码（仅 admin 调用）
- * 修改成功后服务端会吊销该用户的所有会话，前端后续会收到 401 并自动跳登录页。
+ * 修改密码
+ *
+ * 两条路径：
+ * 1. 管理员重置他人密码 → 只传 newPassword，免原密码
+ * 2. 任何用户改自己密码 → newPassword + oldPassword（后端校验 oldPassword 正确）
+ *
+ * 成功后服务端会吊销该用户全部会话，强制重新登录。
  */
-export function changePassword(id: string, newPassword: string): Promise<void> {
+export function changePassword(id: string, payload: ChangePasswordPayload): Promise<void> {
   if (appConfig.useMock) {
-    return mockApi.changePassword(id, newPassword)
+    return mockApi.changePassword(id, payload.newPassword)
   }
   return request<void>({
     url: `/admin/users/${id}/password`,
     method: 'post',
-    data: { newPassword }
+    data: payload
   })
 }

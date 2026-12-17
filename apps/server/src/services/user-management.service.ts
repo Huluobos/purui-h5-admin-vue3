@@ -2,12 +2,14 @@ import {
   createUser,
   existsUsername,
   findActiveUserById,
+  findUserByIdWithPassword,
   insertAuditLogSafely,
   listUsers,
   revokeAllSessionsForUser,
   searchUsers,
   softDeleteUser,
-  updatePassword
+  updatePassword,
+  verifyPasswordForUser
 } from '../repositories/users.repository'
 import type {
   AdminUser,
@@ -23,6 +25,9 @@ interface AuditContext {
   ip: string
   userAgent: string
 }
+
+/** 新增用户默认密码 */
+const DEFAULT_PASSWORD = '123456'
 
 // ===========================================================================
 // 用户列表 / 搜索
@@ -41,17 +46,17 @@ export async function searchUser(keyword: string): Promise<UserListItem[]> {
 }
 
 // ===========================================================================
-// 新增用户
+// 新增用户（仅管理员）
 // ===========================================================================
 
 /**
  * 新增后台用户
- * - 账号全局唯一（含软删除的历史账号）；
- * - 密码使用 scrypt 哈希存储，永不明文；
- * - admin 账号已预置，不允许通过此接口创建（由 seed 脚本负责）。
+ * - 后端统一给默认密码 123456，管理员无需指定；
+ * - 登录后可自行在头像下拉中修改密码；
+ * - admin 账号已预置，不允许通过此接口创建。
  */
 export async function addUser(
-  input: CreateUserInput,
+  input: Omit<CreateUserInput, 'password'>,
   operator: AdminUser,
   context: AuditContext
 ): Promise<UserListItem> {
@@ -64,7 +69,7 @@ export async function addUser(
     throw new ApiError(ErrorCode.ACCOUNT_EXISTED, '账号已存在，请更换后重试')
   }
 
-  const passwordHash = await hashPassword(input.password)
+  const passwordHash = await hashPassword(DEFAULT_PASSWORD)
   const newId = await createUser({
     username: input.username,
     passwordHash,
@@ -86,7 +91,7 @@ export async function addUser(
     ip: context.ip,
     userAgent: context.userAgent
   })
-  logger.info({ operator: operator.username, targetUser: input.username }, '新增后台用户')
+  logger.info({ operator: operator.username, targetUser: input.username }, '新增后台用户（默认密码 123456）')
 
   return newUser
 }
@@ -132,60 +137,97 @@ export async function deleteUser(
 }
 
 // ===========================================================================
-// 修改用户密码（仅 admin 账号自身）
+// 修改密码（两条路径：管理员重置 / 用户改自己）
 // ===========================================================================
 
 /**
- * 修改后台用户密码
- * - 仅 username === 'admin' 的账号可调用；
- * - admin 账号改自己的密码后，该用户的所有会话将被吊销，旧密码签发的登录态全部失效；
- * - 新密码哈希存储，永不明文返回。
+ * 统一的密码修改入口，按 operator 角色分两条路径：
+ *
+ * 1. operator 是管理员（role === 'admin'）：可以给任意用户重置密码，
+ *    **免原密码**，相当于「管理员重置他人密码」或「管理员改自己密码」。
+ * 2. operator 是普通用户：只能改自己的密码，
+ *    **必须传 oldPassword**，验证正确后才能更新。
+ *
+ * 所有密码修改后，目标用户的全部会话会被吊销，强制重新登录。
  */
 export async function changePassword(
-  userId: string,
+  targetUserId: string,
   newPassword: string,
   operator: AdminUser,
-  context: AuditContext
+  context: AuditContext,
+  options?: {
+    /** 普通用户改自己密码时必填原密码，管理员重置时不传 */
+    oldPassword?: string
+  }
 ): Promise<void> {
-  // 额外保护：只允许 admin 账号改自己的密码（服务端二次校验，不依赖路由中间件）
-  if (operator.username !== 'admin') {
-    throw new ApiError(ErrorCode.FORBIDDEN, '当前账号无权限修改密码')
-  }
-  if (operator.id !== userId) {
-    throw new ApiError(ErrorCode.FORBIDDEN, '仅可修改 admin 账号自身的密码')
-  }
-
-  if (!/^\d+$/.test(userId)) {
+  if (!/^\d+$/.test(targetUserId)) {
     throw new ApiError(ErrorCode.INVALID_PARAMS, '用户 ID 格式不正确')
   }
 
-  const targetUser = await findActiveUserById(Number(userId))
+  const targetUser = await findActiveUserById(Number(targetUserId))
   if (!targetUser) {
     throw new ApiError(ErrorCode.RECORD_NOT_FOUND, '用户不存在或已被删除')
   }
-  // 进一步保护：只能改 admin 账号
-  if (targetUser.username !== 'admin') {
-    throw new ApiError(ErrorCode.FORBIDDEN, '仅可修改 admin 账号自身的密码')
+
+  // ---- 路径 1：管理员重置（role === 'admin'），免原密码 ----
+  if (operator.role === 'admin') {
+    await doUpdate(Number(targetUser.id), targetUser.username, newPassword, operator, context, true)
+    return
   }
 
+  // ---- 路径 2：普通用户，只能改自己，必须传原密码 ----
+  if (operator.id !== targetUserId) {
+    throw new ApiError(ErrorCode.FORBIDDEN, '当前账号只能修改自己的密码')
+  }
+  if (!options?.oldPassword) {
+    throw new ApiError(ErrorCode.INVALID_PARAMS, '请输入原密码')
+  }
+  // 取带密码哈希的完整用户记录，校验原密码
+  const userWithPassword = await findUserByIdWithPassword(Number(targetUserId))
+  if (!userWithPassword) {
+    throw new ApiError(ErrorCode.INVALID_PARAMS, '用户不存在')
+  }
+  const ok = await verifyPasswordForUser(Number(targetUserId), options.oldPassword)
+  if (!ok) {
+    throw new ApiError(ErrorCode.INVALID_PARAMS, '原密码不正确')
+  }
+  await doUpdate(Number(targetUser.id), targetUser.username, newPassword, operator, context, false)
+}
+
+/** 实际执行密码更新 + 吊销会话 + 写审计日志 */
+async function doUpdate(
+  targetUserId: number,
+  targetUsername: string,
+  newPassword: string,
+  operator: AdminUser,
+  context: AuditContext,
+  isResetByAdmin: boolean
+): Promise<void> {
   const passwordHash = await hashPassword(newPassword)
-  const updated = await updatePassword(Number(userId), passwordHash)
+  const updated = await updatePassword(Number(targetUserId), passwordHash)
   if (!updated) {
     throw new ApiError(ErrorCode.SERVER_ERROR, '密码更新失败')
   }
 
   // 吊销该用户全部会话，强制所有端（包括当前会话）使用新密码重新登录
-  await revokeAllSessionsForUser(Number(userId))
+  await revokeAllSessionsForUser(Number(targetUserId))
 
   await insertAuditLogSafely({
     userId: Number(operator.id),
     username: operator.username,
-    action: 'change_password',
+    action: isResetByAdmin ? 'reset_password' : 'change_password',
     targetType: 'user',
-    targetId: userId,
-    detail: { targetUsername: targetUser.username },
+    targetId: String(targetUserId),
+    detail: {
+      targetUsername,
+      isSelf: operator.id === String(targetUserId),
+      resetByAdmin: isResetByAdmin
+    },
     ip: context.ip,
     userAgent: context.userAgent
   })
-  logger.info({ operator: operator.username }, 'admin 账号密码已修改，所有会话已吊销')
+  logger.info(
+    { operator: operator.username, targetUser: targetUsername, isReset: isResetByAdmin },
+    '用户密码已修改，所有会话已吊销'
+  )
 }

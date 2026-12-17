@@ -6,8 +6,7 @@ import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-rou
  * - `/` 首页：从 query 取 activityId（二维码约定 `/#/?activityId=1`），
  *            调接口拿营销活动配置与表单组件，动态渲染表单。
  * - `/activity/:activityId`：路径版入口，与 query 等价。
- * - `/success`：提交成功页（契约 batch submit 后跳转）。
- * - `/entry`：旧静态入口，重定向到首页（保留兼容）。
+ * - `/success`：提交成功页（表单页提交后 / 再次扫码检测已提交时跳转）。
  * - 路由全部懒加载，首屏只加载当前页。
  */
 const routes: RouteRecordRaw[] = [
@@ -24,13 +23,9 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '营销活动' }
   },
   {
-    path: '/entry',
-    redirect: '/'
-  },
-  {
-    path: '/entry/success',
-    name: 'entrySuccess',
-    component: () => import('@/views/entry/success.vue'),
+    path: '/success',
+    name: 'success',
+    component: () => import('@/views/home/success.vue'),
     meta: { title: '提交成功' }
   },
   {

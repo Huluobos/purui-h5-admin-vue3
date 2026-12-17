@@ -68,10 +68,9 @@ export interface UserListItem {
   createdAt: string
 }
 
-/** 新增用户入参（服务层已校验） */
+/** 新增用户入参（后端自动给默认密码 123456，前端不传密码） */
 export interface CreateUserInput {
   username: string
-  password: string
   name: string
 }
 
@@ -112,6 +111,12 @@ export interface ActivityDetail {
   updatedAt: string
   /** 表单组件配置列表，按创建顺序返回 */
   fields: ActivityFieldConfig[]
+  /**
+   * 当前请求活动是否已有未删除提交记录（后端根据 activityId 查询）。
+   * 返回给 H5 用于判断"再次扫码进来是否需要直接跳成功页"。
+   * 后台管理端不使用该字段，仅 H5 使用。
+   */
+  alreadySubmitted?: boolean
 }
 
 /** 创建营销活动入参（服务层已校验） */
@@ -168,16 +173,36 @@ export interface SubmissionRecord {
   channel: string
   scene: string
   requestId: string
+  /** 隐私合规：是否同意个人信息处理规则 */
+  agreePolicy?: boolean
+  /** 来源 IP（审计与风控） */
+  sourceIp?: string
+  /** 来源浏览器 UA */
+  userAgent?: string
   /** 服务端落库时间，ISO 8601（UTC） */
   submittedAt: string
-  /** 新增：是否孩子记录 */
+  /** 数据库创建时间 */
+  createdAt?: string
+  /** 数据库更新时间 */
+  updatedAt?: string
+  /** 软删除时间（非空表示已删除） */
+  deletedAt?: string
+  /** 执行删除的后台账号 */
+  deletedBy?: string
+  /** 是否孩子记录 */
   isChild?: boolean
-  /** 新增：关联家长的 recordId */
+  /** 关联家长的 recordId */
   parentRecordId?: string
-  /** 新增：所属营销活动 ID */
+  /** 所属营销活动 ID */
   marketingActivityId?: string
-  /** 新增：所属营销人员 ID */
+  /** 所属营销人员 ID */
   marketingUserId?: string
+  /** 联表查询：活动名称 */
+  activityName?: string
+  /** 联表查询：宣发企业 */
+  enterpriseName?: string
+  /** 联表查询：营销人员姓名 */
+  marketerName?: string
 }
 
 /** 列表筛选条件（导出接口复用同一套条件） */

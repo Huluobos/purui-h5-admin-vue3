@@ -3,23 +3,26 @@ import { z } from 'zod'
 import { requireAuth } from '../middleware/auth'
 import {
   addActivity,
+  deleteActivity,
   getActivityDetail,
   getActivityList,
   updateActivity
 } from '../services/marketing.service'
 import type { ComponentId } from '../types/domain'
 import { asyncHandler } from '../utils/async-handler'
+import { ApiError, ErrorCode } from '../utils/errors'
 import { sendSuccess } from '../utils/response'
-import { parseInput } from '../utils/validation'
+import { emptyToUndefined, parseInput } from '../utils/validation'
 
 /**
  * 营销活动接口
- *   POST /admin/activities                 创建营销活动（主表 + 副表同事务写入）
- *   GET  /admin/activities                 活动列表（返回主表全部字段）
- *   GET  /admin/activities/:activityId    活动详情 + 表单组件配置
- *   PUT  /admin/activities/:activityId    编辑营销活动（主表 UPDATE + 副表整体替换）
+ *   POST   /admin/activities                 创建营销活动（主表 + 副表同事务写入）
+ *   GET    /admin/activities                 活动列表（支持筛选：nameKeyword / userId / companyKeyword / startDate / endDate）
+ *   GET    /admin/activities/:activityId    活动详情 + 表单组件配置
+ *   PUT    /admin/activities/:activityId    编辑营销活动（主表 UPDATE + 副表整体替换）
+ *   DELETE /admin/activities/:activityId    软删除营销活动（副表配置同步软删）
  *
- * 权限：所有登录用户均可查看、创建和编辑营销活动。
+ * 权限：所有登录用户均可查看；创建、编辑、删除需管理员。
  */
 const router = Router()
 
@@ -110,14 +113,56 @@ router.post(
 )
 
 // ===========================================================================
-// 活动列表
+// 活动列表（支持筛选）
 // ===========================================================================
+
+const dateString = z.preprocess(
+  emptyToUndefined,
+  z
+    .string({ invalid_type_error: '必须为字符串' })
+    .regex(/^\d{4}-\d{2}-\d{2}$/, '格式应为 YYYY-MM-DD')
+    .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)), '不是有效日期')
+)
+
+const listQuerySchema = z.object({
+  nameKeyword: z.preprocess(
+    emptyToUndefined,
+    z.string({ invalid_type_error: '必须为字符串' }).max(100, '最多 100 字符').optional()
+  ),
+  userId: z.preprocess(
+    emptyToUndefined,
+    z
+      .union([
+        z.coerce.number({ invalid_type_error: '必须为数字' }).int('必须为正整数'),
+        z.string({ invalid_type_error: '必须为字符串' }).regex(/^\d+$/, '营销人员 ID 格式不正确')
+      ])
+      .transform((v) => Number(v))
+      .optional()
+  ),
+  companyKeyword: z.preprocess(
+    emptyToUndefined,
+    z.string({ invalid_type_error: '必须为字符串' }).max(200, '最多 200 字符').optional()
+  ),
+  startDate: dateString.optional(),
+  endDate: dateString.optional()
+})
 
 router.get(
   '/',
   requireAuth,
-  asyncHandler(async (_req, res) => {
-    sendSuccess(res, await getActivityList(), '获取成功')
+  asyncHandler(async (req, res) => {
+    const q = parseInput(listQuerySchema, req.query)
+    sendSuccess(
+      res,
+      await getActivityList({
+        nameKeyword: q.nameKeyword,
+        userId: q.userId,
+        companyKeyword: q.companyKeyword,
+        startDate: q.startDate,
+        endDate: q.endDate
+      }),
+      '获取成功'
+    )
   })
 )
 
@@ -165,6 +210,24 @@ router.put(
       { operator: req.admin?.username }
     )
     sendSuccess(res, detail, '更新成功')
+  })
+)
+
+// ===========================================================================
+// 软删除营销活动（仅管理员）
+// ===========================================================================
+
+router.delete(
+  '/:activityId',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const params = parseInput(activityIdParamSchema, req.params)
+    // 仅 admin 可删除
+    if (req.admin?.username !== 'admin') {
+      throw new ApiError(ErrorCode.FORBIDDEN, '仅管理员可删除营销活动')
+    }
+    await deleteActivity(params.activityId, { operator: req.admin.username })
+    sendSuccess(res, null, '删除成功')
   })
 )
 

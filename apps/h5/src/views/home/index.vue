@@ -11,6 +11,7 @@ import {
   type FormDraft,
   type MarketingActivity
 } from '@/types/entry'
+import { getSubmitted, saveSubmitted } from '@/utils/submissionStore'
 import {
   buildPersons,
   createRequestId,
@@ -22,7 +23,7 @@ import {
  * - 从 query/params 取 activityId，调 GET /entry/activity/:activityId 拿活动与表单配置
  * - 按后端返回的 fields[] 动态渲染组件，未返回的字段不渲染
  * - 提交时组装家长 + 孩子 → BatchSubmitPayload，调 POST /entry/submit-batch
- * - 成功后跳 /entry/success?summary=...
+ * - 成功后跳 /success?summary=...
  */
 const route = useRoute()
 const router = useRouter()
@@ -45,8 +46,6 @@ const noActivity = computed(() => activityId.value === '')
 /** 表单草稿 */
 const draft = ref<FormDraft>(createEmptyDraft())
 
-/** 隐私同意 */
-const agreed = ref(false)
 /** 批次幂等键（一次活动会话一个） */
 const batchRequestId = ref(createRequestId())
 /** 提交中 */
@@ -62,7 +61,26 @@ async function loadActivity(): Promise<void> {
   loading.value = true
   loadError.value = ''
   try {
-    activity.value = await getActivity(activityId.value)
+    const act = await getActivity(activityId.value)
+
+    // 如果后端返回 alreadySubmitted=true（或 mock 从 localStorage 判断出已提交），
+    // 且本地能拿到上次提交的 summary，直接跳成功页（带 canResubmit 标记，成功页显示"再次提交"按钮）。
+    // 这样既不会渲染表单让用户看到"闪一下"，也让重复扫码的用户获得正确引导。
+    const submitted = act.alreadySubmitted
+      ? getSubmitted(act.id) // 后端说已提交，再拿 summary 用于展示
+      : null
+    if (submitted) {
+      // 写入 sessionStorage 供成功页读取（同首次提交流程一致）
+      sessionStorage.setItem('entry_success_summary', JSON.stringify(submitted))
+      await router.replace({
+        name: 'success',
+        query: { summary: '1', canResubmit: '1' }
+      })
+      return
+    }
+
+    // 首次进入：正常渲染表单
+    activity.value = act
   } catch (err) {
     if (isApiErrorWithCode(err, API_ERROR_CODES.ACTIVITY_NOT_FOUND)) {
       loadError.value = '活动不存在或已关闭'
@@ -88,10 +106,6 @@ async function handleSubmit(): Promise<void> {
   tip.value = ''
   issues.value = []
 
-  if (!agreed.value) {
-    tip.value = '请先阅读并同意个人信息处理规则'
-    return
-  }
   if (!activity.value) return
 
   // 整理表单：同时拿到 persons 与校验问题
@@ -117,11 +131,16 @@ async function handleSubmit(): Promise<void> {
       submittedAt: batch[0]?.submittedAt ?? new Date().toISOString(),
       personCount: batch.length,
       companyName: activity.value.companyName || activity.value.name,
-      activityName: activity.value.name
+      activityName: activity.value.name,
+      logoUrl: activity.value.logoUrl,
+      /** 批次幂等键，success 页"再次提交"时带回去 revoke */
+      batchRequestId: batchRequestId.value
     }
     sessionStorage.setItem('entry_success_summary', JSON.stringify(summary))
+    // 同时存 localStorage，支持下次扫码进来直接跳成功页
+    saveSubmitted(summary.activityId, summary)
     await router.replace({
-      name: 'entrySuccess',
+      name: 'success',
       query: { summary: '1' }
     })
   } catch (err) {
@@ -144,14 +163,13 @@ async function handleSubmit(): Promise<void> {
       <!-- 无 activityId -->
       <template v-if="noActivity">
         <section class="card">
-          <BrandHeader subtitle="营销活动入口" />
+          <BrandHeader subtitle="活动入口" />
           <div class="empty-state">
             <van-icon name="search" class="empty-state__icon" />
             <h2 class="empty-state__title">活动不存在</h2>
             <p class="text-secondary">
-              当前链接缺少活动 ID，请通过营销活动二维码进入。
+              当前链接或二维码的活动不存在或已关闭，请联系工作人员。
             </p>
-            <p class="text-secondary">二维码内容示例：<code>/#/?activityId=1</code></p>
           </div>
         </section>
       </template>
@@ -178,13 +196,13 @@ async function handleSubmit(): Promise<void> {
       <!-- 活动内容 -->
       <template v-else-if="activity">
         <section class="card header">
-          <BrandHeader :subtitle="activity.companyName || activity.name" />
+          <BrandHeader :subtitle="activity.companyName || activity.name" :logo="activity.logoUrl" />
           <h1 class="header__title">{{ activity.name }}</h1>
-          <p class="text-secondary">请按下方字段如实填写，带 * 的为必填项。</p>
         </section>
 
         <section class="card form">
           <h2 class="form__title">填写信息</h2>
+          <p class="form__tip">请按下方字段如实填写，带 <span class="required-inline">*</span> 的为必填项。</p>
 
           <van-cell-group inset>
             <!-- 1 姓名 -->
@@ -244,11 +262,7 @@ async function handleSubmit(): Promise<void> {
             />
           </section>
 
-          <!-- 隐私同意 + 提交 -->
-          <van-checkbox v-model="agreed" shape="square" class="agreement">
-            我已阅读并同意《个人信息处理规则》，同意将以上信息用于本次登记
-          </van-checkbox>
-
+          <!-- 提交 -->
           <p v-if="tip" class="tip-error">{{ tip }}</p>
           <ul v-else-if="issues.length" class="tip-list">
             <li v-for="(iss, idx) in issues" :key="idx">{{ iss.message }}</li>
@@ -258,8 +272,9 @@ async function handleSubmit(): Promise<void> {
             提交
           </van-button>
 
+          <!-- 固定隐私提示文案 -->
           <p class="tip-note">
-            渠道：qr（扫码）· 活动 ID：{{ activity.id }} · requestId：{{ batchRequestId.slice(0, 16) }}…
+            以上信息仅用于本次登记，收集规则请联系 {{ activity.companyName || activity.name }}
           </p>
         </section>
       </template>
@@ -275,12 +290,20 @@ async function handleSubmit(): Promise<void> {
 }
 
 .header {
-  padding: 12px 16px 10px;
+  padding: 16px 16px 12px;
+  text-align: center;
 }
 
 .header__title {
-  margin: 10px 0 6px;
+  margin: 14px 0 8px;
   font-size: 18px;
+  font-weight: 700;
+  color: var(--color-text);
+  letter-spacing: 0.5px;
+}
+
+.required-inline {
+  color: var(--color-danger);
   font-weight: 600;
 }
 
@@ -289,20 +312,21 @@ async function handleSubmit(): Promise<void> {
 }
 
 .form__title {
-  margin: 0 4px 8px;
+  margin: 0 4px 2px;
   font-size: 15px;
   font-weight: 600;
+}
+
+.form__tip {
+  margin: 0 4px 10px;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
 }
 
 .children-card {
   margin-top: 12px;
   padding: 8px 12px 12px;
-}
-
-.agreement {
-  margin: 12px 0 10px;
-  font-size: 12px;
-  color: var(--color-text-secondary);
 }
 
 .tip-error {
@@ -320,10 +344,11 @@ async function handleSubmit(): Promise<void> {
 }
 
 .tip-note {
-  margin: 8px 2px 0;
+  margin: 10px 2px 0;
   font-size: 11px;
   color: var(--color-text-muted, #969799);
-  line-height: 1.5;
+  line-height: 1.6;
+  text-align: center;
 }
 
 .empty-state {

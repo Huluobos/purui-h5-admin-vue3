@@ -5,15 +5,17 @@ import { hashPassword } from '../src/utils/password'
 
 /**
  * 初始化后台账号
- * 账号与密码来自环境变量（SEED_ADMIN_* / SEED_VIEWER_*），默认与前端模拟账号一致：
- *   admin / admin123（管理员）  viewer / viewer123（普通用户）
- * 已存在同名账号时覆盖密码与名称，方便重置；生产环境务必修改默认密码。
  *
- * 注意：迁移 002 已把 admin_users 改名为 users，本脚本按 users 表写入。
+ * admin 账号：硬编码默认密码 123456，首次 seed 时写入数据库，
+ *            后续管理员可以在后台用户管理里修改自己的密码。
+ *            不读 .env，不让部署脚本生成随机密码存文件。
+ * viewer 账号：通过用户管理界面由 admin 手动创建，seed 脚本不再预置。
+ *
+ * 已存在同名账号时覆盖密码为默认值，方便重置。
  */
 
-/** 演示默认密码，用于启动时提示风险 */
-const DEMO_PASSWORDS = new Set(['admin123', 'viewer123'])
+/** admin 默认密码（硬编码，不走 .env，部署脚本不生成） */
+const ADMIN_DEFAULT_PASSWORD = '123456'
 
 async function upsertAccount(input: {
   username: string
@@ -32,24 +34,16 @@ async function upsertAccount(input: {
            updated_at = now()`,
     [input.username, passwordHash, input.name]
   )
-
   logger.info({ username: input.username }, '后台账号已初始化')
-  if (DEMO_PASSWORDS.has(input.password)) {
-    logger.warn({ username: input.username }, '当前使用演示密码，生产环境请通过环境变量修改')
-  }
 }
 
 async function seed(): Promise<void> {
   await upsertAccount({
     username: env.seed.adminUsername,
-    password: env.seed.adminPassword,
+    password: ADMIN_DEFAULT_PASSWORD,
     name: env.seed.adminName
   })
-  await upsertAccount({
-    username: env.seed.viewerUsername,
-    password: env.seed.viewerPassword,
-    name: env.seed.viewerName
-  })
+  // viewer 账号不再预置，由 admin 在用户管理界面手动创建（默认密码 123456）
 }
 
 seed()

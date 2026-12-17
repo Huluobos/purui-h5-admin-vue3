@@ -9,7 +9,7 @@ import StatCard from '@/components/StatCard.vue'
 import TrendChart from '@/components/TrendChart.vue'
 import { appConfig } from '@/config'
 import { useDashboardStore } from '@/stores/dashboard'
-import { formatChannel, formatDateTime, formatGender, maskPhone, toDateKey } from '@/utils/format'
+import { formatDateTime, formatGender, toDateKey } from '@/utils/format'
 
 /**
  * 数据看板
@@ -149,13 +149,24 @@ function goTodayScan(): void {
       </header>
 
       <el-table :data="recent" size="small" stripe :empty-text="loading ? '加载中…' : '暂无提交记录'">
-        <el-table-column prop="name" label="姓名" min-width="90" />
-        <el-table-column label="手机号" width="130">
+        <el-table-column prop="name" label="姓名" width="80" show-overflow-tooltip />
+        <el-table-column label="类型" width="70">
           <template #default="{ row }">
-            <span class="mono">{{ maskPhone(row.mobile) }}</span>
+            <el-tag
+              size="small"
+              effect="plain"
+              :type="row.isChild ? 'warning' : 'primary'"
+            >
+              {{ row.isChild ? '孩子' : '成人' }}
+            </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="性别" width="80">
+        <el-table-column label="手机号" width="110">
+          <template #default="{ row }">
+            <span class="mono">{{ row.mobile }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="性别" width="70">
           <template #default="{ row }">
             <el-tag
               size="small"
@@ -166,16 +177,22 @@ function goTodayScan(): void {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="年龄" width="70">
+        <el-table-column label="年龄" width="60">
           <template #default="{ row }">{{ row.age ?? '-' }}</template>
         </el-table-column>
-        <el-table-column label="渠道" width="110">
-          <template #default="{ row }">{{ formatChannel(row.channel) }}</template>
+        <el-table-column label="活动" min-width="130" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.activityName || '-' }}</template>
         </el-table-column>
-        <el-table-column label="提交时间" width="170">
+        <el-table-column label="营销人员" width="100" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.marketerName || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="宣发企业" min-width="130" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.enterpriseName || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="提交时间" width="160">
           <template #default="{ row }">{{ formatDateTime(row.submittedAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="80" fixed="right">
+        <el-table-column label="操作" width="140" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="goDetail(row.recordId)">查看</el-button>
           </template>

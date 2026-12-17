@@ -82,6 +82,11 @@ export interface MarketingActivity {
   updatedAt: string
   /** 表单组件配置，按 created_at 排序（后端保证） */
   fields: ActivityFieldConfig[]
+  /**
+   * 当前请求设备/手机号是否已对该活动提交过（后端可选返回）。
+   * 后端暂未实现时，H5 自行用 localStorage 判断。
+   */
+  alreadySubmitted?: boolean
 }
 
 // ===== 人员模型 =====

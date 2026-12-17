@@ -6,6 +6,7 @@ import type {
   MarketingActivity,
   PersonPayload
 } from '@/types/entry'
+import { clearSubmitted, getSubmitted } from '@/utils/submissionStore'
 import { ApiError } from './error'
 
 /**
@@ -76,16 +77,19 @@ export async function buildMockActivity(activityId: string): Promise<MarketingAc
   if (!preset) {
     throw new ApiError(API_ERROR_CODES.ACTIVITY_NOT_FOUND, '营销活动不存在或已关闭')
   }
+  // mock 模式下用 localStorage 判断该活动是否已提交过
+  const alreadySubmitted = !!getSubmitted(activityId)
   return {
     id: activityId,
     name: preset.name,
     userId: '1',
     userName: '张三',
-    logoUrl: 'https://cloud-1251007531.bcdn8.com/hfpryk0423/uploads/20260604/c1d04cb28857b683271e424adacfff9b.png',
+    logoUrl: 'https://cdn.shoppingm.cn/live//pr/logo/ccprykyy-logo.webp',
     companyName: preset.companyName,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
-    fields: preset.fields
+    fields: preset.fields,
+    alreadySubmitted
   }
 }
 
@@ -208,4 +212,40 @@ export async function mockSingleSubmit(payload: {
     recordId: `rec_${Date.now().toString(36)}`,
     submittedAt: new Date().toISOString()
   }
+}
+
+/**
+ * mock 用户撤销整批提交
+ * - 从 batchCache 删除该 requestId 的缓存
+ * - 从 usedMobiles 移除本批次用到的手机号（允许重新提交）
+ * - 返回 deletedCount
+ */
+export async function mockRevokeBatch(payload: {
+  activityId: string
+  requestId: string
+}): Promise<{ deletedCount: number }> {
+  await delay(120)
+  const cached = batchCache.get(payload.requestId)
+  let count = 0
+
+  if (cached) {
+    batchCache.delete(payload.requestId)
+    // 手机号从 usedMobiles 撤下（让用户可重新提交）
+    for (const r of cached) {
+      if (r.mobile) usedMobiles.delete(r.mobile)
+      count++
+    }
+  }
+
+  // 清除本地记录，让后续 getActivity 的 alreadySubmitted 重新判 false
+  clearSubmitted(payload.activityId)
+
+  if (count === 0) {
+    throw new ApiError(
+      API_ERROR_CODES.RECORD_NOT_FOUND,
+      '未找到可撤销的提交记录（可能已撤销或从未提交过）'
+    )
+  }
+
+  return { deletedCount: count }
 }

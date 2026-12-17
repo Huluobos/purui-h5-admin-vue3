@@ -27,11 +27,7 @@ const envSchema = z.object({
     .enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'])
     .default('info'),
   SEED_ADMIN_USERNAME: z.string().default('admin'),
-  SEED_ADMIN_PASSWORD: z.string().default('admin123'),
-  SEED_ADMIN_NAME: z.string().default('系统管理员'),
-  SEED_VIEWER_USERNAME: z.string().default('viewer'),
-  SEED_VIEWER_PASSWORD: z.string().default('viewer123'),
-  SEED_VIEWER_NAME: z.string().default('数据查看员')
+  SEED_ADMIN_NAME: z.string().default('系统管理员')
 })
 
 const parsed = envSchema.safeParse(process.env)
@@ -89,13 +85,9 @@ export const env = {
   appTimezone: raw.APP_TIMEZONE,
   trendDays: raw.TREND_DAYS,
   logLevel: raw.LOG_LEVEL,
-  /** 初始化后台账号使用，仅在 npm run seed 时读取 */
+  /** 初始化后台 admin 账号使用，仅在 npm run seed 时读取（密码硬编码为 123456） */
   seed: {
     adminUsername: raw.SEED_ADMIN_USERNAME,
-    adminPassword: raw.SEED_ADMIN_PASSWORD,
-    adminName: raw.SEED_ADMIN_NAME,
-    viewerUsername: raw.SEED_VIEWER_USERNAME,
-    viewerPassword: raw.SEED_VIEWER_PASSWORD,
-    viewerName: raw.SEED_VIEWER_NAME
+    adminName: raw.SEED_ADMIN_NAME
   }
 } as const

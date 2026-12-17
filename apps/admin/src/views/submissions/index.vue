@@ -15,7 +15,7 @@ import type {
   SubmissionRecord
 } from '@/types/submission'
 import { defaultExportFilename, downloadBlob } from '@/utils/csv'
-import { formatChannel, formatDateTime, formatGender, maskPhone } from '@/utils/format'
+import { formatDateTime, formatGender } from '@/utils/format'
 
 /**
  * 提交记录列表
@@ -294,10 +294,21 @@ async function handleDelete(recordId: string, recordName: string): Promise<void>
     <!-- 列表区 -->
     <section class="panel">
       <el-table v-loading="loading" :data="list" row-key="recordId" stripe>
-        <el-table-column prop="name" label="姓名" min-width="90" show-overflow-tooltip />
-        <el-table-column label="手机号" width="130">
+        <el-table-column prop="name" label="姓名" width="80" show-overflow-tooltip />
+        <el-table-column label="类型" width="75">
           <template #default="{ row }">
-            <span class="mono">{{ maskPhone(row.mobile) }}</span>
+            <el-tag
+              size="small"
+              effect="plain"
+              :type="row.isChild ? 'warning' : 'primary'"
+            >
+              {{ row.isChild ? '孩子' : '成人' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="手机号" width="110">
+          <template #default="{ row }">
+            <span class="mono">{{ row.mobile }}</span>
           </template>
         </el-table-column>
         <el-table-column label="性别" width="80">
@@ -314,16 +325,22 @@ async function handleDelete(recordId: string, recordName: string): Promise<void>
         <el-table-column label="年龄" width="70">
           <template #default="{ row }">{{ row.age ?? '-' }}</template>
         </el-table-column>
-        <el-table-column label="来源渠道" width="110">
-          <template #default="{ row }">{{ formatChannel(row.channel) }}</template>
+        <el-table-column label="活动" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.activityName || '-' }}</template>
         </el-table-column>
-        <el-table-column prop="scene" label="场景值" width="120" show-overflow-tooltip />
+        <el-table-column label="营销人员" width="100" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.marketerName || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="宣发企业" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.enterpriseName || '-' }}</template>
+        </el-table-column>
         <el-table-column label="提交时间" width="170">
           <template #default="{ row }">{{ formatDateTime(row.submittedAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="120" fixed="right">
+        <el-table-column label="操作" width="160" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="goDetail(row.recordId)">查看</el-button>
+            <!-- 删除按钮仅管理员可见 -->
             <el-button
               v-if="authStore.isAdmin"
               link

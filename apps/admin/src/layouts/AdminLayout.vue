@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, DataLine, Expand, Fold, SwitchButton, Tickets, Promotion, User } from '@element-plus/icons-vue'
+import { ArrowDown, DataLine, Expand, Fold, Lock, Promotion, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
 import { appConfig } from '@/config'
+import { changePassword } from '@/api/users'
+import { UNAUTHORIZED_EVENT } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 
 /**
@@ -26,6 +28,9 @@ const pageTitle = computed(() => route.meta.title ?? '后台管理')
 /** 头像占位文字：取展示名称首字 */
 const avatarText = computed(() => authStore.displayName.slice(0, 1))
 
+/** 是否为管理员（admin 账号），用于改密码弹窗判断是否需要原密码 */
+const isAdmin = computed(() => authStore.isAdmin)
+
 /** 窄屏断点监听，窗口尺寸变化时自动折叠菜单 */
 let mediaQuery: MediaQueryList | null = null
 
@@ -43,8 +48,91 @@ onUnmounted(() => {
   mediaQuery?.removeEventListener('change', handleMediaChange)
 })
 
+// ===========================================================================
+// 头像下拉 + 修改密码弹窗
+// ===========================================================================
+
+/** 改密码弹窗状态 */
+const pwdDialogVisible = ref(false)
+const pwdDialogLoading = ref(false)
+interface PwdFormState {
+  oldPassword: string
+  newPassword: string
+  confirmPassword: string
+}
+const pwdForm = reactive<PwdFormState>({ oldPassword: '', newPassword: '', confirmPassword: '' })
+const pwdFormRef = ref()
+const pwdFormRules = computed(() => ({
+  // 管理员免原密码，普通用户必须填
+  oldPassword: isAdmin.value
+    ? []
+    : [{ required: true, message: '请输入原密码', trigger: 'blur' }],
+  newPassword: [
+    { required: true, message: '请输入新密码', trigger: 'blur' },
+    { min: 6, max: 128, message: '密码长度 6–128 位', trigger: 'blur' }
+  ],
+  confirmPassword: [
+    { required: true, message: '请再次输入新密码', trigger: 'blur' },
+    {
+      validator: (_rule: unknown, value: string, callback: (err?: Error) => void) => {
+        if (!value) {
+          callback(new Error('请再次输入新密码'))
+        } else if (value !== pwdForm.newPassword) {
+          callback(new Error('两次输入的密码不一致'))
+        } else {
+          callback()
+        }
+      },
+      trigger: 'blur'
+    }
+  ]
+}))
+
+function openChangePassword(): void {
+  pwdForm.oldPassword = ''
+  pwdForm.newPassword = ''
+  pwdForm.confirmPassword = ''
+  pwdDialogVisible.value = true
+  pwdFormRef.value?.clearValidate()
+}
+
+async function handleChangePasswordSubmit(): Promise<void> {
+  if (!pwdFormRef.value) return
+  try {
+    await pwdFormRef.value.validate()
+  } catch {
+    return
+  }
+  const userId = authStore.user?.id
+  if (!userId) {
+    ElMessage.error('登录态异常，请刷新后重试')
+    return
+  }
+  pwdDialogLoading.value = true
+  try {
+    await changePassword(userId, {
+      newPassword: pwdForm.newPassword,
+      // 管理员免原密码，普通用户必须带上
+      oldPassword: isAdmin.value ? undefined : pwdForm.oldPassword
+    })
+    ElMessage.success('密码修改成功，即将跳转登录页')
+    pwdDialogVisible.value = false
+    // 清除本地登录态 + 派发事件让应用跳登录页
+    authStore.clearSession()
+    window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT))
+  } catch (error) {
+    ElMessage.error((error as Error).message || '密码修改失败')
+  } finally {
+    pwdDialogLoading.value = false
+  }
+}
+
 /** 顶部用户下拉操作 */
 async function handleCommand(command: string): Promise<void> {
+  if (command === 'changePassword') {
+    openChangePassword()
+    return
+  }
   if (command !== 'logout') return
 
   try {
@@ -104,28 +192,24 @@ async function handleCommand(command: string): Promise<void> {
           <template #title>用户管理</template>
         </el-menu-item>
       </el-menu>
-
-      <div v-if="!isCollapse" class="aside-footer">
-        <p>数据来源：项目1 H5 表单</p>
-        <p>V1.0.0</p>
-      </div>
     </el-aside>
 
-    <!-- 右侧主体 -->
-    <el-container class="admin-body">
+    <el-container>
       <el-header class="admin-header">
         <div class="header-left">
-          <el-button text class="collapse-btn" title="折叠 / 展开菜单" @click="isCollapse = !isCollapse">
+          <el-button
+            text
+            class="collapse-btn"
+            title="折叠 / 展开菜单"
+            @click="isCollapse = !isCollapse"
+          >
             <el-icon :size="18">
-              <component :is="isCollapse ? Expand : Fold" />
+              <Fold v-if="!isCollapse" />
+              <Expand v-else />
             </el-icon>
           </el-button>
-          <div>
-            <h1 class="header-title">{{ pageTitle }}</h1>
-            <p class="header-sub">查看与管理 H5 表单收集的用户信息</p>
-          </div>
+          <h1 class="page-title">{{ pageTitle }}</h1>
         </div>
-
         <div class="header-right">
           <el-tag v-if="appConfig.useMock" type="warning" effect="plain" size="small">模拟数据</el-tag>
 
@@ -140,6 +224,9 @@ async function handleCommand(command: string): Promise<void> {
             </span>
             <template #dropdown>
               <el-dropdown-menu>
+                <el-dropdown-item command="changePassword">
+                  <el-icon><Lock /></el-icon>修改密码
+                </el-dropdown-item>
                 <el-dropdown-item command="logout">
                   <el-icon><SwitchButton /></el-icon>退出登录
                 </el-dropdown-item>
@@ -154,6 +241,66 @@ async function handleCommand(command: string): Promise<void> {
         <router-view />
       </el-main>
     </el-container>
+
+    <!-- 修改密码弹窗：嵌在布局底部，任何页面都能弹出 -->
+    <el-dialog
+      v-model="pwdDialogVisible"
+      :title="isAdmin ? '修改密码（管理员免原密码）' : '修改密码'"
+      width="420px"
+      :close-on-click-modal="false"
+      append-to-body
+    >
+      <el-alert
+        type="info"
+        show-icon
+        :closable="false"
+        :title="isAdmin
+          ? '管理员可直接输入新密码，无需原密码。'
+          : '请先输入原密码，再设置新密码。'"
+        style="margin-bottom: 16px"
+      />
+      <el-form
+        ref="pwdFormRef"
+        :model="pwdForm"
+        :rules="pwdFormRules"
+        label-width="96px"
+        @submit.prevent
+      >
+        <el-form-item v-if="!isAdmin" label="原密码" prop="oldPassword">
+          <el-input
+            v-model="pwdForm.oldPassword"
+            type="password"
+            show-password
+            placeholder="请输入当前登录密码"
+            maxlength="128"
+          />
+        </el-form-item>
+        <el-form-item label="新密码" prop="newPassword">
+          <el-input
+            v-model="pwdForm.newPassword"
+            type="password"
+            show-password
+            placeholder="6–128 位"
+            maxlength="128"
+          />
+        </el-form-item>
+        <el-form-item label="确认密码" prop="confirmPassword">
+          <el-input
+            v-model="pwdForm.confirmPassword"
+            type="password"
+            show-password
+            placeholder="再次输入新密码"
+            maxlength="128"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="pwdDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="pwdDialogLoading" @click="handleChangePasswordSubmit">
+          确认修改
+        </el-button>
+      </template>
+    </el-dialog>
   </el-container>
 </template>
 
@@ -211,91 +358,82 @@ async function handleCommand(command: string): Promise<void> {
 
 .brand__sub {
   margin: 2px 0 0;
-  color: rgba(255, 255, 255, 0.45);
+  color: #6b7584;
   font-size: 11px;
-  white-space: nowrap;
 }
 
 .admin-menu {
   flex: 1;
-  padding: 10px 8px;
   border-right: none;
-  overflow-x: hidden;
+  padding: 8px 10px;
 }
 
 .admin-menu :deep(.el-menu-item) {
-  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
   margin-bottom: 4px;
   border-radius: 8px;
+  padding: 0 12px;
+  transition: background-color 0.15s;
 }
 
 .admin-menu :deep(.el-menu-item:hover) {
-  background-color: rgba(255, 255, 255, 0.08);
+  background-color: rgba(255, 255, 255, 0.06);
 }
 
 .admin-menu :deep(.el-menu-item.is-active) {
-  background: linear-gradient(90deg, #1989fa 0%, #3f7cff 100%);
+  background: linear-gradient(90deg, rgba(79, 124, 255, 0.25) 0%, transparent 100%);
   color: #fff;
 }
 
-.aside-footer {
-  padding: 12px 16px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.32);
-  font-size: 11px;
-  line-height: 1.6;
+.admin-menu :deep(.el-menu-item .el-icon) {
+  margin-right: 0;
 }
 
-.aside-footer p {
-  margin: 0;
-}
-
-/* ---------- 顶部 ---------- */
-.admin-body {
-  min-width: 0;
-}
-
+/* ---------- 顶部导航 ---------- */
 .admin-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   height: 60px;
   padding: 0 20px;
-  background-color: #fff;
+  background-color: var(--app-bg);
   border-bottom: 1px solid var(--app-border);
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03);
+  flex-shrink: 0;
 }
 
 .header-left {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
+  gap: 8px;
 }
 
 .collapse-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 6px;
+  border-radius: 6px;
   color: var(--app-text-secondary);
 }
 
-.header-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
+.collapse-btn:hover {
+  background-color: var(--app-bg-hover);
   color: var(--app-text);
 }
 
-.header-sub {
-  margin: 2px 0 0;
-  font-size: 12px;
-  color: var(--app-text-secondary);
+.page-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .header-right {
   display: flex;
   align-items: center;
   gap: 12px;
-  flex-shrink: 0;
 }
 
 .user-entry {
@@ -303,36 +441,42 @@ async function handleCommand(command: string): Promise<void> {
   align-items: center;
   gap: 8px;
   cursor: pointer;
-  outline: none;
-  color: var(--app-text);
+  padding: 4px 10px 4px 4px;
+  border-radius: 20px;
+  transition: background-color 0.15s;
+}
+
+.user-entry:hover {
+  background-color: var(--app-bg-hover);
 }
 
 .user-avatar {
   background: linear-gradient(135deg, #1989fa 0%, #4f7cff 100%);
   color: #fff;
-  font-size: 14px;
+  font-weight: 600;
 }
 
 .user-name {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
 }
 
 /* ---------- 内容区 ---------- */
 .admin-main {
-  padding: 20px;
-  background-color: var(--app-content-bg);
-  overflow-y: auto;
+  background-color: var(--app-bg);
+  padding: 0;
+  overflow: auto;
 }
 
-/* 窄屏隐藏副标题，避免顶部拥挤 */
-@media (max-width: 900px) {
-  .header-sub {
+/* ---------- 窄屏 ---------- */
+@media (max-width: 768px) {
+  .user-name,
+  .user-entry .el-tag {
     display: none;
   }
 
-  .user-name {
-    display: none;
+  .page-title {
+    font-size: 14px;
   }
 }
 </style>

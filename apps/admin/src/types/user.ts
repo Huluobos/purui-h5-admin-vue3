@@ -21,9 +21,15 @@ export interface UserListItem {
   createdAt: string
 }
 
-/** 新增用户入参 */
+/** 新增用户入参（后端自动给默认密码 123456，前端不传密码） */
 export interface CreateUserPayload {
   username: string
-  password: string
   name: string
+}
+
+/** 修改密码入参：管理员重置时只传 newPassword；普通用户改自己时需带 oldPassword */
+export interface ChangePasswordPayload {
+  newPassword: string
+  /** 普通用户改自己密码时必填，管理员重置时不传或忽略 */
+  oldPassword?: string
 }

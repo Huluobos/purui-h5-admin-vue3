@@ -74,16 +74,89 @@ function mapFieldRow(row: ActivityFieldRow): ActivityFieldConfig {
 // 活动列表 / H5 详情
 // ===========================================================================
 
-/** 活动列表（后台使用，按创建时间倒序） */
-export async function listActivities(): Promise<ActivityListItem[]> {
+/** 活动列表查询筛选条件 */
+export interface ActivityListFilter {
+  /** 活动名称模糊匹配 */
+  nameKeyword?: string
+  /** 营销人员用户 ID 精确匹配 */
+  userId?: number
+  /** 宣发企业名称模糊匹配 */
+  companyKeyword?: string
+  /** 创建时间起点（YYYY-MM-DD） */
+  startDate?: string
+  /** 创建时间终点（YYYY-MM-DD） */
+  endDate?: string
+}
+
+/** 转义 LIKE 通配符 */
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (matched) => `\\${matched}`)
+}
+
+/** 活动列表（后台使用，支持筛选，按创建时间倒序） */
+export async function listActivities(
+  filter: ActivityListFilter = {}
+): Promise<ActivityListItem[]> {
+  const conditions: string[] = ['a.deleted_at IS NULL']
+  const params: unknown[] = []
+
+  if (filter.nameKeyword) {
+    params.push(`%${escapeLike(filter.nameKeyword)}%`)
+    conditions.push(`a.name ILIKE $${params.length} ESCAPE '\\'`)
+  }
+  if (filter.userId) {
+    params.push(filter.userId)
+    conditions.push(`a.user_id = $${params.length}`)
+  }
+  if (filter.companyKeyword) {
+    params.push(`%${escapeLike(filter.companyKeyword)}%`)
+    conditions.push(`a.company_name ILIKE $${params.length} ESCAPE '\\'`)
+  }
+  if (filter.startDate) {
+    params.push(`${filter.startDate}T00:00:00Z`)
+    conditions.push(`a.created_at >= $${params.length}::timestamptz`)
+  }
+  if (filter.endDate) {
+    params.push(`${filter.endDate}T23:59:59Z`)
+    conditions.push(`a.created_at <= $${params.length}::timestamptz`)
+  }
+
+  const whereSql = `WHERE ${conditions.join(' AND ')}`
+
   const { rows } = await pool.query<ActivityRow>(
     `SELECT ${ACTIVITY_LIST_COLUMNS}
        FROM marketing_activities a
        JOIN users u ON u.id = a.user_id
-      WHERE a.deleted_at IS NULL
-      ORDER BY a.created_at DESC, a.id DESC`
+      ${whereSql}
+      ORDER BY a.created_at DESC, a.id DESC`,
+    params
   )
   return rows.map(mapActivityRow)
+}
+
+/**
+ * 软删除营销活动
+ * - 把 deleted_at 置为 now()，后续 listActivities / findActivityWithFields 均会过滤掉；
+ * - 同时软删 marketing_activity_fields 副表配置（保留历史）。
+ * - 不存在或已删除返回 false。
+ */
+export async function softDeleteActivity(activityId: number): Promise<boolean> {
+  const result = await pool.query(
+    `UPDATE marketing_activities
+        SET deleted_at = now(), updated_at = now()
+      WHERE id = $1 AND deleted_at IS NULL`,
+    [activityId]
+  )
+  if ((result.rowCount ?? 0) === 0) return false
+
+  // 同步软删副表字段配置（活动已删，字段配置不再有意义）
+  await pool.query(
+    `UPDATE marketing_activity_fields
+        SET deleted_at = now()
+      WHERE activity_id = $1 AND deleted_at IS NULL`,
+    [activityId]
+  )
+  return true
 }
 
 /**
