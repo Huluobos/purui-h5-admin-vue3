@@ -23,6 +23,7 @@ import { emptyToUndefined, parseInput } from '../utils/validation'
  *   DELETE /admin/activities/:activityId    软删除营销活动（副表配置同步软删）
  *
  * 权限：所有登录用户均可查看；创建、编辑、删除需管理员。
+ * 数据隔离：营销人员只能看到并操作自己创建的活动（由服务端强制，前端隐藏只是交互优化）。
  */
 const router = Router()
 
@@ -61,7 +62,7 @@ const createActivitySchema = z
     userId: z
       .string({ required_error: '不能为空', invalid_type_error: '必须为字符串' })
       .regex(/^\d+$/, '营销人员 ID 格式不正确'),
-    // 选填的宣发 logo 和企业名称，没传时兜底为空串
+    // 选填的宣发 logo 和合作企业信息，没传时兜底为空串
     logoUrl: z
       .preprocess(
         (value) => (typeof value === 'string' ? value.trim() : value),
@@ -74,6 +75,23 @@ const createActivitySchema = z
         z.string({ invalid_type_error: '必须为字符串' }).max(200, '最长 200 字符')
       )
       .default(''),
+    // 合作企业 logo（选填，图片 URL）
+    companyLogoUrl: z
+      .preprocess(
+        (value) => (typeof value === 'string' ? value.trim() : value),
+        z.string({ invalid_type_error: '必须为字符串' }).max(500, '最长 500 字符')
+      )
+      .default(''),
+    // 活动人数预估（选填，非负整数；不传按 null 处理）
+    expectedAudience: z.preprocess(
+      (value) => (value === '' || value === null || value === undefined ? undefined : value),
+      z
+        .number({ invalid_type_error: '必须为数字' })
+        .int('必须为整数')
+        .min(0, '不能为负数')
+        .max(1000000, '最大 1000000')
+        .optional()
+    ),
     // 表单组件配置（至少 1 个，componentId 不允许重复）
     fields: z
       .array(
@@ -101,12 +119,15 @@ router.post(
         userId: payload.userId,
         logoUrl: payload.logoUrl,
         companyName: payload.companyName,
+        companyLogoUrl: payload.companyLogoUrl,
+        expectedAudience: payload.expectedAudience ?? null,
         fields: payload.fields.map((f) => ({
           componentId: f.componentId as ComponentId,
           isRequired: f.isRequired
         }))
       },
-      { operator: req.admin?.username }
+      { operator: req.admin?.username },
+      req.admin
     )
     sendSuccess(res, detail, '创建成功')
   })
@@ -154,13 +175,16 @@ router.get(
     const q = parseInput(listQuerySchema, req.query)
     sendSuccess(
       res,
-      await getActivityList({
-        nameKeyword: q.nameKeyword,
-        userId: q.userId,
-        companyKeyword: q.companyKeyword,
-        startDate: q.startDate,
-        endDate: q.endDate
-      }),
+      await getActivityList(
+        {
+          nameKeyword: q.nameKeyword,
+          userId: q.userId,
+          companyKeyword: q.companyKeyword,
+          startDate: q.startDate,
+          endDate: q.endDate
+        },
+        req.admin
+      ),
       '获取成功'
     )
   })
@@ -181,7 +205,7 @@ router.get(
   requireAuth,
   asyncHandler(async (req, res) => {
     const params = parseInput(activityIdParamSchema, req.params)
-    sendSuccess(res, await getActivityDetail(params.activityId), '获取成功')
+    sendSuccess(res, await getActivityDetail(params.activityId, req.admin), '获取成功')
   })
 )
 
@@ -202,12 +226,15 @@ router.put(
         userId: payload.userId,
         logoUrl: payload.logoUrl,
         companyName: payload.companyName,
+        companyLogoUrl: payload.companyLogoUrl,
+        expectedAudience: payload.expectedAudience ?? null,
         fields: payload.fields.map((f) => ({
           componentId: f.componentId as ComponentId,
           isRequired: f.isRequired
         }))
       },
-      { operator: req.admin?.username }
+      { operator: req.admin?.username },
+      req.admin
     )
     sendSuccess(res, detail, '更新成功')
   })

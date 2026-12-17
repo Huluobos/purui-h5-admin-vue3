@@ -156,7 +156,7 @@ async function main(): Promise<void> {
     token,
     body: { username: newUsername, password: 'testpwd123', name: '测试用户' }
   })
-  check('新增普通用户成功', newUser.body.code === 0 && newUser.body.data?.username === newUsername)
+  check('新增营销人员成功', newUser.body.code === 0 && newUser.body.data?.username === newUsername)
   const newUserId = newUser.body.data?.id
 
   // 重复账号
@@ -169,7 +169,7 @@ async function main(): Promise<void> {
 
   // 删除新用户
   const delUser = await call(`/admin/users/${newUserId}`, { method: 'DELETE', token })
-  check('删除普通用户成功', delUser.body.code === 0)
+  check('删除营销人员成功', delUser.body.code === 0)
 
   // admin 账号不可删除
   const delAdmin = await call('/admin/users/1', { method: 'DELETE', token })

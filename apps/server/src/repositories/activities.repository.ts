@@ -7,12 +7,14 @@ import type {
   ComponentId,
   CreateActivityInput
 } from '../types/domain'
+import { applyScope, type DataScope } from '../utils/scope'
 
 /**
  * 营销活动数据访问层
  * - 主表：marketing_activities（活动基本信息）
  * - 副表：marketing_activity_fields（表单组件配置，按创建顺序渲染）
  * - 创建活动在同一事务中写入主表 + 副表，保证数据一致性。
+ * - 所有查询都受 DataScope 约束：营销人员只能看到/操作自己创建的活动。
  */
 
 // ===========================================================================
@@ -26,6 +28,8 @@ type ActivityRow = {
   user_id: number
   logo_url: string
   company_name: string
+  company_logo_url: string
+  expected_audience: number | null
   created_at: Date
   updated_at: Date
   deleted_at: Date | null
@@ -43,7 +47,8 @@ type ActivityFieldRow = {
 
 /** 主表查询列 */
 const ACTIVITY_LIST_COLUMNS =
-  'a.id, a.name, a.user_id, a.logo_url, a.company_name, a.created_at, a.updated_at, a.deleted_at, u.name AS user_name'
+  'a.id, a.name, a.user_id, a.logo_url, a.company_name, a.company_logo_url, ' +
+  'a.expected_audience, a.created_at, a.updated_at, a.deleted_at, u.name AS user_name'
 
 // ===========================================================================
 // 映射工具（DB 行 → 接口结构）
@@ -57,6 +62,8 @@ function mapActivityRow(row: ActivityRow): ActivityListItem {
     userName: row.user_name,
     logoUrl: row.logo_url,
     companyName: row.company_name,
+    companyLogoUrl: row.company_logo_url,
+    expectedAudience: row.expected_audience,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString()
   }
@@ -80,7 +87,7 @@ export interface ActivityListFilter {
   nameKeyword?: string
   /** 营销人员用户 ID 精确匹配 */
   userId?: number
-  /** 宣发企业名称模糊匹配 */
+  /** 合作企业名称模糊匹配 */
   companyKeyword?: string
   /** 创建时间起点（YYYY-MM-DD） */
   startDate?: string
@@ -93,33 +100,41 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (matched) => `\\${matched}`)
 }
 
-/** 活动列表（后台使用，支持筛选，按创建时间倒序） */
+/**
+ * 活动列表（后台使用，支持筛选，按创建时间倒序）
+ * @param scope 数据可见范围（营销人员只能看到自己创建的活动）
+ */
 export async function listActivities(
-  filter: ActivityListFilter = {}
+  filter: ActivityListFilter = {},
+  scope: DataScope = {}
 ): Promise<ActivityListItem[]> {
   const conditions: string[] = ['a.deleted_at IS NULL']
   const params: unknown[] = []
+  const placeholder = (value: unknown): string => {
+    params.push(value)
+    return `$${params.length}`
+  }
 
   if (filter.nameKeyword) {
-    params.push(`%${escapeLike(filter.nameKeyword)}%`)
-    conditions.push(`a.name ILIKE $${params.length} ESCAPE '\\'`)
+    conditions.push(`a.name ILIKE ${placeholder(`%${escapeLike(filter.nameKeyword)}%`)} ESCAPE '\\'`)
   }
   if (filter.userId) {
-    params.push(filter.userId)
-    conditions.push(`a.user_id = $${params.length}`)
+    conditions.push(`a.user_id = ${placeholder(filter.userId)}`)
   }
   if (filter.companyKeyword) {
-    params.push(`%${escapeLike(filter.companyKeyword)}%`)
-    conditions.push(`a.company_name ILIKE $${params.length} ESCAPE '\\'`)
+    conditions.push(
+      `a.company_name ILIKE ${placeholder(`%${escapeLike(filter.companyKeyword)}%`)} ESCAPE '\\'`
+    )
   }
   if (filter.startDate) {
-    params.push(`${filter.startDate}T00:00:00Z`)
-    conditions.push(`a.created_at >= $${params.length}::timestamptz`)
+    conditions.push(`a.created_at >= ${placeholder(`${filter.startDate}T00:00:00Z`)}::timestamptz`)
   }
   if (filter.endDate) {
-    params.push(`${filter.endDate}T23:59:59Z`)
-    conditions.push(`a.created_at <= $${params.length}::timestamptz`)
+    conditions.push(`a.created_at <= ${placeholder(`${filter.endDate}T23:59:59Z`)}::timestamptz`)
   }
+
+  // 数据可见范围：营销人员只能看到自己创建的活动
+  applyScope(conditions, scope, 'a.user_id', placeholder)
 
   const whereSql = `WHERE ${conditions.join(' AND ')}`
 
@@ -162,17 +177,29 @@ export async function softDeleteActivity(activityId: number): Promise<boolean> {
 /**
  * 按活动 ID 查询活动详情（含组件配置）
  * 供 H5 和后台共用的详情接口使用。
+ *
+ * @param scope 数据可见范围；营销人员查询他人活动时返回 null（视为不存在）
  */
 export async function findActivityWithFields(
-  activityId: number
+  activityId: number,
+  scope: DataScope = {}
 ): Promise<ActivityDetail | null> {
+  const conditions = ['a.id = $1', 'a.deleted_at IS NULL']
+  const params: unknown[] = [activityId]
+
+  // 数据可见范围：营销人员只能查看自己创建的活动
+  if (scope.marketerId !== undefined) {
+    params.push(scope.marketerId)
+    conditions.push(`a.user_id = $${params.length}`)
+  }
+
   const activityResult = await pool.query<ActivityRow>(
     `SELECT ${ACTIVITY_LIST_COLUMNS}
        FROM marketing_activities a
        JOIN users u ON u.id = a.user_id
-      WHERE a.id = $1 AND a.deleted_at IS NULL
+      WHERE ${conditions.join(' AND ')}
       LIMIT 1`,
-    [activityId]
+    params
   )
   const activityRow = activityResult.rows[0]
   if (!activityRow) return null
@@ -219,10 +246,19 @@ export async function createActivity(input: CreateActivityInput): Promise<Activi
   return withTransaction(async (client: PoolClient) => {
     // 1. 写入主表
     const activityResult = await client.query<ActivityRow>(
-      `INSERT INTO marketing_activities (name, user_id, logo_url, company_name)
-       VALUES ($1, $2, $3, $4)
-       RETURNING id, name, user_id, logo_url, company_name, created_at, updated_at, deleted_at`,
-      [input.name, Number(input.userId), input.logoUrl, input.companyName]
+      `INSERT INTO marketing_activities
+         (name, user_id, logo_url, company_name, company_logo_url, expected_audience)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, name, user_id, logo_url, company_name, company_logo_url,
+                 expected_audience, created_at, updated_at, deleted_at`,
+      [
+        input.name,
+        Number(input.userId),
+        input.logoUrl,
+        input.companyName,
+        input.companyLogoUrl,
+        input.expectedAudience
+      ]
     )
     const activityRow = activityResult.rows[0]
     const newActivityId = activityRow.id
@@ -258,6 +294,8 @@ export async function createActivity(input: CreateActivityInput): Promise<Activi
       userName,
       logoUrl: activityRow.logo_url,
       companyName: activityRow.company_name,
+      companyLogoUrl: activityRow.company_logo_url,
+      expectedAudience: activityRow.expected_audience,
       createdAt: activityRow.created_at.toISOString(),
       updatedAt: activityRow.updated_at.toISOString(),
       fields: fieldResult.rows.map(mapFieldRow)
@@ -278,23 +316,41 @@ export async function createActivity(input: CreateActivityInput): Promise<Activi
  */
 export async function updateActivity(
   activityId: number,
-  input: CreateActivityInput
+  input: CreateActivityInput,
+  scope: DataScope = {}
 ): Promise<ActivityDetail | null> {
   return withTransaction(async (client: PoolClient) => {
-    // 1. 检查活动是否存在
+    // 1. 检查活动是否存在且在可见范围内
+    const existConditions = ['id = $1', 'deleted_at IS NULL']
+    const existParams: unknown[] = [activityId]
+    if (scope.marketerId !== undefined) {
+      existParams.push(scope.marketerId)
+      existConditions.push(`user_id = $${existParams.length}`)
+    }
     const existCheck = await client.query<{ id: number }>(
-      'SELECT id FROM marketing_activities WHERE id = $1 AND deleted_at IS NULL LIMIT 1',
-      [activityId]
+      `SELECT id FROM marketing_activities
+        WHERE ${existConditions.join(' AND ')} LIMIT 1`,
+      existParams
     )
     if (existCheck.rows.length === 0) return null
 
     // 2. 更新主表（刷新 updated_at）
     const activityResult = await client.query<ActivityRow>(
       `UPDATE marketing_activities
-          SET name = $1, user_id = $2, logo_url = $3, company_name = $4, updated_at = now()
-        WHERE id = $5
-        RETURNING id, name, user_id, logo_url, company_name, created_at, updated_at, deleted_at`,
-      [input.name, Number(input.userId), input.logoUrl, input.companyName, activityId]
+          SET name = $1, user_id = $2, logo_url = $3, company_name = $4,
+              company_logo_url = $5, expected_audience = $6, updated_at = now()
+        WHERE id = $7
+        RETURNING id, name, user_id, logo_url, company_name, company_logo_url,
+                  expected_audience, created_at, updated_at, deleted_at`,
+      [
+        input.name,
+        Number(input.userId),
+        input.logoUrl,
+        input.companyName,
+        input.companyLogoUrl,
+        input.expectedAudience,
+        activityId
+      ]
     )
     const activityRow = activityResult.rows[0]
 
@@ -335,6 +391,8 @@ export async function updateActivity(
       userName,
       logoUrl: activityRow.logo_url,
       companyName: activityRow.company_name,
+      companyLogoUrl: activityRow.company_logo_url,
+      expectedAudience: activityRow.expected_audience,
       createdAt: activityRow.created_at.toISOString(),
       updatedAt: activityRow.updated_at.toISOString(),
       fields: fieldResult.rows.map(mapFieldRow)

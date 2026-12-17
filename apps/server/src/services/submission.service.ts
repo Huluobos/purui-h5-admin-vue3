@@ -17,6 +17,7 @@ import { buildCsv } from '../utils/csv'
 import { formatCompactTimestamp, formatDateTime } from '../utils/date'
 import { ApiError, ErrorCode } from '../utils/errors'
 import { logger } from '../utils/logger'
+import { resolveScope } from '../utils/scope'
 
 /** 请求元信息（审计用） */
 interface AuditContext {
@@ -24,13 +25,23 @@ interface AuditContext {
   userAgent: string
 }
 
-/** 分页查询提交记录 */
+/**
+ * 分页查询提交记录
+ *
+ * 数据可见范围由登录角色强制：营销人员只能看到自己名下的记录，
+ * 即使前端传入他人的 marketerId 也会被覆盖为自身。
+ */
 export function listSubmissions(
   filter: SubmissionFilter,
   page: number,
-  pageSize: number
+  pageSize: number,
+  admin: AdminUser | undefined
 ): Promise<PageResult<SubmissionRecord>> {
-  return listEntries(filter, page, pageSize, env.appTimezone)
+  const scope = resolveScope(admin)
+  // 营销人员的可见范围恒定为自己，前端传入的 marketerId 忽略
+  const effectiveFilter: SubmissionFilter =
+    scope.marketerId === undefined ? filter : { ...filter, marketerId: undefined }
+  return listEntries(effectiveFilter, page, pageSize, env.appTimezone, scope)
 }
 
 /** 查询单条记录详情，不存在或已删除时返回 40401 */
@@ -77,13 +88,18 @@ export interface CsvExportResult {
 /**
  * 按筛选条件导出全量数据（仅管理员）
  * 列顺序与需求文档一致：记录 ID、姓名、手机号、性别、来源渠道、场景值、提交时间。
+ *
+ * 数据可见范围同样由登录角色强制，导出不会绕过隔离规则。
  */
 export async function exportSubmissions(
   filter: SubmissionFilter,
   admin: AdminUser,
   context: AuditContext
 ): Promise<CsvExportResult> {
-  const records = await listEntriesForExport(filter, env.appTimezone)
+  const scope = resolveScope(admin)
+  const effectiveFilter: SubmissionFilter =
+    scope.marketerId === undefined ? filter : { ...filter, marketerId: undefined }
+  const records = await listEntriesForExport(effectiveFilter, env.appTimezone, scope)
   const headers = ['记录 ID', '姓名', '手机号', '性别', '来源渠道', '场景值', '提交时间']
   const rows = records.map((record) => [
     record.recordId,

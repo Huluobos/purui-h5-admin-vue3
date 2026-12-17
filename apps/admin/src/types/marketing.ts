@@ -27,8 +27,12 @@ export interface ActivityListItem {
   userName: string
   /** 宣发 logo 图片 URL */
   logoUrl: string
-  /** 宣发企业名称 */
+  /** 合作企业名称 */
   companyName: string
+  /** 合作企业 logo 图片 URL（选填，空串表示未设置） */
+  companyLogoUrl: string
+  /** 活动人数预估（选填，null 表示未填写） */
+  expectedAudience: number | null
   createdAt: string
   updatedAt: string
 }
@@ -48,6 +52,8 @@ export interface ActivityDetail {
   userName: string
   logoUrl: string
   companyName: string
+  companyLogoUrl: string
+  expectedAudience: number | null
   createdAt: string
   updatedAt: string
   /** 组件配置列表，按创建顺序返回 */
@@ -60,6 +66,10 @@ export interface CreateActivityPayload {
   userId: string
   logoUrl: string
   companyName: string
+  /** 合作企业 logo（选填） */
+  companyLogoUrl: string
+  /** 活动人数预估（选填） */
+  expectedAudience: number | null
   /** 组件配置数组（至少 1 个，componentId 不可重复） */
   fields: Array<{
     componentId: number

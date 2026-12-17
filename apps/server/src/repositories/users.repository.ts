@@ -5,7 +5,7 @@ import { verifyPassword } from '../utils/password'
 /**
  * 用户（users 表）数据访问层
  * - 由原 admin_users 表迁移重命名而来，权限简化为：
- *   username === 'admin' 即管理员，其余均为普通用户；
+ *   username === 'admin' 即管理员（系统管理员），其余均为营销人员；
  * - 软删除通过 deleted_at 列标记，所有查询默认加 deleted_at IS NULL。
  */
 
@@ -312,7 +312,7 @@ export async function softDeleteUser(id: number): Promise<boolean> {
 // 密码修改辅助（服务层 changePassword 使用）
 // ===========================================================================
 
-/** 按 ID 查活跃用户（带密码哈希，普通用户改自己密码时校验原密码用） */
+/** 按 ID 查活跃用户（带密码哈希，营销人员改自己密码时校验原密码用） */
 export async function findUserByIdWithPassword(id: number): Promise<AdminRow | null> {
   const { rows } = await pool.query<AdminRow>(
     `SELECT ${AUTH_COLUMNS} FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
@@ -321,7 +321,7 @@ export async function findUserByIdWithPassword(id: number): Promise<AdminRow | n
   return rows[0] ?? null
 }
 
-/** 校验指定用户的密码是否正确（普通用户改自己密码时必须验证原密码） */
+/** 校验指定用户的密码是否正确（营销人员改自己密码时必须验证原密码） */
 export async function verifyPasswordForUser(id: number, password: string): Promise<boolean> {
   const user = await findUserByIdWithPassword(id)
   if (!user) return false

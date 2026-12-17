@@ -4,11 +4,12 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import { createActivity, fetchActivityDetail, updateActivity } from '@/api/activities'
-import { COMPONENT_OPTIONS, LAST_SELECTED_USER_KEY } from '@/config'
+import { COMPONENT_OPTIONS, DEFAULT_LOGO_URL, LAST_SELECTED_USER_KEY } from '@/config'
 import { API_ERROR_CODES, ApiBusinessError } from '@/api/error'
 import { fetchUsers, searchUsers } from '@/api/users'
 import { write } from '@/utils/storage'
 import { buildActivityFields } from '@/utils/marketing'
+import { useAuthStore } from '@/stores/auth'
 import type { ComponentId, CreateActivityPayload } from '@/types/marketing'
 import type { UserListItem } from '@/types/user'
 
@@ -19,11 +20,16 @@ import type { UserListItem } from '@/types/user'
  *   - 有参数 → 编辑模式：onMounted 拉取详情预填表单，提交调 updateActivity
  *   - 无参数 → 创建模式：默认回填上次营销人员，提交调 createActivity
  *
- * 表单字段：活动名称 / 营销人员 / 宣发 logo / 宣发企业名称 / 组件配置（勾选 + 必填）
+ * 表单字段：活动名称 / 营销人员 / 宣发 logo / 合作企业名称 / 合作企业 logo /
+ *           活动人数预估 / 组件配置（勾选 + 必填）
+ *
+ * 权限说明：营销人员（管理员以外的后台账号）只能为自己创建/编辑活动，
+ * 服务端会强制覆盖 userId；此处也隐藏选择器并固定为当前登录人。
  */
 
 const route = useRoute()
 const router = useRouter()
+const authStore = useAuthStore()
 
 /** 是否编辑模式（路由带 :activityId 参数） */
 const isEdit = computed(() => Boolean(route.params.activityId))
@@ -31,6 +37,10 @@ const isEdit = computed(() => Boolean(route.params.activityId))
 const editingActivityId = computed(() =>
   typeof route.params.activityId === 'string' ? route.params.activityId : ''
 )
+/** 是否为管理员：营销人员不需要选择营销人员（固定为自己） */
+const isAdmin = computed(() => authStore.isAdmin)
+/** 当前登录账号的用户 ID（营销人员创建活动时固定为自己） */
+const currentUserId = computed(() => authStore.user?.id ?? '')
 
 // ---------- 营销人员选择器 ----------
 const selectedUserId = ref<string>('')
@@ -75,8 +85,18 @@ interface FormState {
   name: string
   logoUrl: string
   companyName: string
+  /** 合作企业 logo（选填，图片 URL） */
+  companyLogoUrl: string
+  /** 活动人数预估（选填，null 表示未填写） */
+  expectedAudience: number | null
 }
-const form = reactive<FormState>({ name: '', logoUrl: '', companyName: '' })
+const form = reactive<FormState>({
+  name: '',
+  logoUrl: DEFAULT_LOGO_URL,
+  companyName: '',
+  companyLogoUrl: '',
+  expectedAudience: null
+})
 const selectedComponentIds = ref<ComponentId[]>([])
 const requiredMap = reactive<Partial<Record<ComponentId, boolean>>>({})
 
@@ -101,7 +121,10 @@ const canSubmit = computed(() =>
 const pageLoading = ref(false)
 
 onMounted(async () => {
-  await loadUsers()
+  // 营销人员不需要拉取营销人员列表（固定为自己），仅管理员需要
+  if (isAdmin.value) {
+    await loadUsers()
+  }
 
   if (isEdit.value && editingActivityId.value) {
     // ----- 编辑模式：拉详情预填 -----
@@ -110,13 +133,15 @@ onMounted(async () => {
       const detail = await fetchActivityDetail(editingActivityId.value)
       // 主表字段预填
       form.name = detail.name
-      form.logoUrl = detail.logoUrl || ''
+      form.logoUrl = detail.logoUrl || DEFAULT_LOGO_URL
       form.companyName = detail.companyName || ''
+      form.companyLogoUrl = detail.companyLogoUrl || ''
+      form.expectedAudience = detail.expectedAudience ?? null
       selectedUserId.value = detail.userId
 
       // 确保所选营销人员在下拉选项中（后端返回的 userId 未必在全量列表里）
       const userExists = userOptions.value.some((u) => u.id === detail.userId)
-      if (!userExists) {
+      if (!userExists && isAdmin.value) {
         // 追加一条占位选项，label 用详情里的 userName
         userOptions.value.unshift({
           id: detail.userId,
@@ -143,8 +168,11 @@ onMounted(async () => {
     } finally {
       pageLoading.value = false
     }
+  } else if (!isAdmin.value) {
+    // ----- 创建模式：营销人员固定为自己 -----
+    selectedUserId.value = currentUserId.value
   } else {
-    // ----- 创建模式：默认回填上次营销人员 -----
+    // ----- 创建模式：管理员默认回填上次营销人员 -----
     const lastUserId = readLastSelectedUserId()
     if (lastUserId) {
       const match = userOptions.value.find((u) => u.id === lastUserId)
@@ -180,6 +208,8 @@ async function handleSubmit(): Promise<void> {
       userId: selectedUserId.value,
       logoUrl: form.logoUrl.trim(),
       companyName: form.companyName.trim(),
+      companyLogoUrl: form.companyLogoUrl.trim(),
+      expectedAudience: form.expectedAudience,
       fields
     }
 
@@ -241,7 +271,8 @@ function handleBack(): void {
           />
         </el-form-item>
 
-        <el-form-item label="营销人员" required>
+        <!-- 营销人员：仅管理员可选择；营销人员固定为自己（服务端同样强制） -->
+        <el-form-item v-if="isAdmin" label="营销人员" required>
           <el-select
             v-model="selectedUserId"
             filterable
@@ -261,23 +292,51 @@ function handleBack(): void {
             />
           </el-select>
         </el-form-item>
+        <el-form-item v-else label="营销人员">
+          <el-input :model-value="authStore.displayName" disabled />
+        </el-form-item>
 
         <el-form-item label="宣发 Logo">
           <el-input
             v-model="form.logoUrl"
-            placeholder="图片 URL（选填，如 https://cdn.example.com/logo.png）"
+            placeholder="图片 URL（如 https://cdn.example.com/logo.png）"
             maxlength="500"
             show-word-limit
           />
+          <p class="form-hint">
+            已预填默认 Logo，H5 端活动未设置时会回退到该默认图。
+          </p>
         </el-form-item>
 
-        <el-form-item label="宣发企业名称">
+        <el-form-item label="合作企业名称">
           <el-input
             v-model="form.companyName"
             placeholder="如 普瑞教育（选填）"
             maxlength="200"
             show-word-limit
           />
+        </el-form-item>
+
+        <el-form-item label="合作企业 Logo">
+          <el-input
+            v-model="form.companyLogoUrl"
+            placeholder="图片 URL（选填，如 https://cdn.example.com/company.png）"
+            maxlength="500"
+            show-word-limit
+          />
+        </el-form-item>
+
+        <el-form-item label="活动人数预估">
+          <el-input-number
+            v-model="form.expectedAudience"
+            :min="0"
+            :max="1000000"
+            :step="10"
+            :controls="false"
+            placeholder="选填，如 200"
+            style="width: 200px"
+          />
+          <p class="form-hint">用于活动列表展示与投放预期参考，不影响实际提交量。</p>
         </el-form-item>
       </el-form>
     </section>
@@ -406,5 +465,13 @@ function handleBack(): void {
 
 .form-tip--warn {
   color: #f56c6c;
+}
+
+/* 表单项下的补充说明 */
+.form-hint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--app-text-secondary);
 }
 </style>

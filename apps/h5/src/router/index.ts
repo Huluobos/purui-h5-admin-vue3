@@ -29,6 +29,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '提交成功' }
   },
   {
+    path: '/recognition',
+    name: 'recognition',
+    component: () => import('@/views/recognition/index.vue'),
+    meta: { title: '验光报告解读' }
+  },
+  {
     path: '/:pathMatch(.*)*',
     name: 'notFound',
     component: () => import('@/views/error/404.vue'),

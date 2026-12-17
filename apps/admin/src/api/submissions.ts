@@ -1,6 +1,7 @@
 import { appConfig } from '@/config'
 import type { PageResult } from '@/types/api'
 import type {
+  MarketerStats,
   StatsOverview,
   SubmissionFilter,
   SubmissionQuery,
@@ -17,7 +18,10 @@ import { mockApi } from './mock'
  *   2. GET    /admin/submissions          分页查询提交记录
  *   3. DELETE /admin/submissions/:id      删除单条记录
  *   4. GET    /admin/stats/today-scan     当日扫码数量
- *   另：GET /admin/submissions/export 导出 CSV，GET /admin/stats/overview 看板聚合统计
+ *   另：GET /admin/submissions/export 导出 CSV，GET /admin/stats/overview 看板聚合统计，
+ *        GET /admin/stats/marketers 营销人员维度统计（仅管理员）。
+ *
+ * 数据可见性：营销人员只能看到自己名下的数据，由服务端强制。
  */
 
 /** 分页查询提交记录 */
@@ -65,6 +69,21 @@ export function fetchTodayScanStat(): Promise<TodayScanStat> {
   }
   return request<TodayScanStat>({
     url: '/admin/stats/today-scan',
+    method: 'get'
+  })
+}
+
+/**
+ * 营销人员维度统计（仅管理员可访问）
+ *   - acquisition：获客统计（y 轴提交数量、x 轴营销人员名称）；
+ *   - activityCount：活动数量统计（y 轴活动数量、x 轴营销人员名称）。
+ */
+export function fetchMarketerStats(): Promise<MarketerStats> {
+  if (appConfig.useMock) {
+    return mockApi.marketerStats()
+  }
+  return request<MarketerStats>({
+    url: '/admin/stats/marketers',
     method: 'get'
   })
 }

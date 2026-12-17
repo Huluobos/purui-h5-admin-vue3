@@ -158,6 +158,7 @@ export async function mockBatchSubmit(payload: BatchSubmitPayload): Promise<Batc
     const recordId = `rec_${Date.now().toString(36)}_p${i}`
     const mobile = p.mobile?.trim() ?? ''
     const row = {
+      id: i + 1,
       recordId,
       name: p.name,
       mobile,

@@ -3,22 +3,38 @@ import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Calendar, Clock, Document, FullScreen, Refresh, TrendCharts } from '@element-plus/icons-vue'
+import {
+  Calendar,
+  Clock,
+  Document,
+  FullScreen,
+  Promotion,
+  Refresh,
+  TrendCharts
+} from '@element-plus/icons-vue'
+import BarChart from '@/components/BarChart.vue'
 import DistributionBar from '@/components/DistributionBar.vue'
 import StatCard from '@/components/StatCard.vue'
 import TrendChart from '@/components/TrendChart.vue'
 import { appConfig } from '@/config'
+import { useAuthStore } from '@/stores/auth'
 import { useDashboardStore } from '@/stores/dashboard'
-import { formatDateTime, formatGender, toDateKey } from '@/utils/format'
+import { formatDateTime, toDateKey } from '@/utils/format'
 
 /**
  * 数据看板
- * 展示项目1 H5 表单的提交总量、当日扫码数量、趋势、分布与最新记录。
- * 数据统一放在 dashboard store 中，列表页删除记录后可同步刷新。
+ *
+ * 数据可见性：服务端按登录角色强制过滤——
+ *   - 营销人员只能看到自己名下的提交记录与活动；
+ *   - 管理员看到全量数据，并额外可见两个营销人员维度柱状图。
+ *
+ * 展示内容：累计/今日/今日扫码/活动数等指标卡 + 提交趋势 + 性别分布，
+ * 加上（仅管理员）营销人员获客统计与营销人员活动数量统计两个柱状图。
  */
 const router = useRouter()
+const authStore = useAuthStore()
 const dashboardStore = useDashboardStore()
-const { overview: stats, todayScan, recent, loading } = storeToRefs(dashboardStore)
+const { overview: stats, todayScan, marketerStats, loading } = storeToRefs(dashboardStore)
 
 const updatedAt = ref('')
 
@@ -31,7 +47,7 @@ const latestText = computed(() => {
   return value ? formatDateTime(value).slice(5, 16) : '-'
 })
 
-/** 加载看板数据（统计、当日扫码、最新记录并行请求） */
+/** 加载看板数据（统计与当日扫码并行请求） */
 async function refresh(): Promise<void> {
   try {
     await dashboardStore.load()
@@ -43,26 +59,16 @@ async function refresh(): Promise<void> {
 
 onMounted(refresh)
 
-/** 跳转记录详情 */
-function goDetail(recordId: string): void {
-  router.push({ name: 'submissionDetail', params: { recordId } })
-}
-
-/** 跳转提交记录列表 */
-function goSubmissions(): void {
-  router.push({ name: 'submissions' })
-}
-
 /**
  * 查看今日扫码明细
- * 直接把「渠道=扫码、提交日期=今天」带到列表页，
+ * 直接把「提交日期=今天」带到列表页，
  * 列表的 total 与指标卡数量使用同一口径，点击后可以直接核对。
  */
 function goTodayScan(): void {
   const date = todayScan.value?.date ?? toDateKey(new Date())
   router.push({
     name: 'submissions',
-    query: { channel: 'qr', startDate: date, endDate: date }
+    query: { startDate: date, endDate: date }
   })
 }
 </script>
@@ -74,7 +80,7 @@ function goTodayScan(): void {
       <div>
         <h2 class="page-head__title">数据看板</h2>
         <p class="page-head__desc">
-          统计项目1 H5 表单的提交情况<template v-if="updatedAt">，更新于 {{ updatedAt }}</template>
+          统计 H5 表单的提交情况<template v-if="updatedAt">，更新于 {{ updatedAt }}</template>
         </p>
       </div>
       <el-button :icon="Refresh" :loading="loading" @click="refresh">刷新</el-button>
@@ -82,13 +88,13 @@ function goTodayScan(): void {
 
     <!-- 核心指标 -->
     <section class="stat-grid">
-      <StatCard label="累计提交" :value="stats?.total ?? '-'" hint="项目1 H5 表单累计记录" accent="#1989fa">
+      <StatCard label="累计提交" :value="stats?.total ?? '-'" hint="H5 表单累计记录" accent="#1989fa">
         <template #icon><el-icon><Document /></el-icon></template>
       </StatCard>
       <StatCard label="今日新增" :value="stats?.today ?? '-'" hint="按自然日统计" accent="#36cfc9">
         <template #icon><el-icon><Calendar /></el-icon></template>
       </StatCard>
-      <!-- 当日扫码：点击后跳转列表，并按相同口径（渠道=扫码 + 今天）筛选 -->
+      <!-- 当日扫码：点击后跳转列表，并按相同口径（提交日期=今天）筛选 -->
       <StatCard
         label="今日扫码"
         :value="todayScan?.count ?? '-'"
@@ -99,15 +105,28 @@ function goTodayScan(): void {
       >
         <template #icon><el-icon><FullScreen /></el-icon></template>
       </StatCard>
-      <StatCard label="近 7 天新增" :value="stats?.last7Days ?? '-'" hint="含今天" accent="#ffa940">
+      <StatCard
+        label="已创建活动"
+        :value="stats?.activityCount ?? '-'"
+        hint="当前可见范围内的活动数"
+        accent="#9254de"
+      >
+        <template #icon><el-icon><Promotion /></el-icon></template>
+      </StatCard>
+      <StatCard
+        label="最近活动新增"
+        :value="stats?.latestActivitySubmissionCount ?? '-'"
+        hint="最近一次创建的活动带来的提交数"
+        accent="#ffa940"
+      >
         <template #icon><el-icon><TrendCharts /></el-icon></template>
       </StatCard>
-      <StatCard label="最新提交" :value="latestText" hint="最近一条记录的提交时间" accent="#9254de">
+      <StatCard label="最新提交" :value="latestText" hint="最近一条记录的提交时间" accent="#eb2f96">
         <template #icon><el-icon><Clock /></el-icon></template>
       </StatCard>
     </section>
 
-    <!-- 趋势 + 分布 -->
+    <!-- 趋势 + 性别分布 -->
     <section class="chart-grid">
       <div class="panel">
         <header class="panel__header">
@@ -128,76 +147,30 @@ function goTodayScan(): void {
           :items="stats?.genderDistribution ?? []"
           :colors="['#1989fa', '#f759ab', '#98a2b3']"
         />
-
-        <el-divider class="chart-divider" />
-
-        <header class="panel__header">
-          <h2 class="panel__title">来源渠道分布</h2>
-        </header>
-        <DistributionBar :items="stats?.channelDistribution ?? []" />
       </div>
     </section>
 
-    <!-- 最新提交 -->
-    <section class="panel">
-      <header class="panel__header">
-        <div>
-          <h2 class="panel__title">最新提交</h2>
-          <p class="panel__desc">仅展示最近 6 条，完整数据请前往提交记录</p>
-        </div>
-        <el-button link type="primary" @click="goSubmissions">查看全部</el-button>
-      </header>
+    <!-- 营销人员维度统计：仅管理员可见 -->
+    <section v-if="authStore.isAdmin" class="chart-grid chart-grid--two">
+      <div class="panel">
+        <header class="panel__header">
+          <div>
+            <h2 class="panel__title">营销人员获客统计</h2>
+            <p class="panel__desc">按提交数量排列，横向对比各营销人员的获客能力</p>
+          </div>
+        </header>
+        <BarChart :items="marketerStats?.acquisition ?? []" unit="提交数量" color="#1989fa" />
+      </div>
 
-      <el-table :data="recent" size="small" stripe :empty-text="loading ? '加载中…' : '暂无提交记录'">
-        <el-table-column prop="name" label="姓名" width="80" show-overflow-tooltip />
-        <el-table-column label="类型" width="70">
-          <template #default="{ row }">
-            <el-tag
-              size="small"
-              effect="plain"
-              :type="row.isChild ? 'warning' : 'primary'"
-            >
-              {{ row.isChild ? '孩子' : '成人' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="手机号" width="110">
-          <template #default="{ row }">
-            <span class="mono">{{ row.mobile }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="性别" width="70">
-          <template #default="{ row }">
-            <el-tag
-              size="small"
-              effect="plain"
-              :type="row.gender === 1 ? 'primary' : row.gender === 2 ? 'danger' : 'info'"
-            >
-              {{ formatGender(row.gender) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="年龄" width="60">
-          <template #default="{ row }">{{ row.age ?? '-' }}</template>
-        </el-table-column>
-        <el-table-column label="活动" min-width="130" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.activityName || '-' }}</template>
-        </el-table-column>
-        <el-table-column label="营销人员" width="100" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.marketerName || '-' }}</template>
-        </el-table-column>
-        <el-table-column label="宣发企业" min-width="130" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.enterpriseName || '-' }}</template>
-        </el-table-column>
-        <el-table-column label="提交时间" width="160">
-          <template #default="{ row }">{{ formatDateTime(row.submittedAt) }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="140" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="goDetail(row.recordId)">查看</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      <div class="panel">
+        <header class="panel__header">
+          <div>
+            <h2 class="panel__title">营销人员活动数量统计</h2>
+            <p class="panel__desc">按创建的活动数量排列，横向对比各营销人员的投放力度</p>
+          </div>
+        </header>
+        <BarChart :items="marketerStats?.activityCount ?? []" unit="活动数量" color="#36cfc9" />
+      </div>
     </section>
   </div>
 </template>
@@ -222,13 +195,14 @@ function goTodayScan(): void {
   margin-bottom: 16px;
 }
 
+/* 两个营销人员柱状图等宽并排 */
+.chart-grid--two {
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+}
+
 /* 图表网格内的面板由网格控制外边距 */
 .chart-grid .panel {
   margin-bottom: 0;
-}
-
-.chart-divider {
-  margin: 18px 0;
 }
 
 @media (max-width: 1100px) {

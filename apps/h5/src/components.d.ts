@@ -22,6 +22,7 @@ declare module 'vue' {
     FormFieldParentGender: typeof import('./components/FormFieldParentGender.vue')['default']
     FormFieldParentMobile: typeof import('./components/FormFieldParentMobile.vue')['default']
     FormFieldParentName: typeof import('./components/FormFieldParentName.vue')['default']
+    RecognitionDetail: typeof import('./components/RecognitionDetail.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     VanButton: typeof import('vant/es')['Button']
@@ -32,5 +33,6 @@ declare module 'vue' {
     VanLoading: typeof import('vant/es')['Loading']
     VanRadio: typeof import('vant/es')['Radio']
     VanRadioGroup: typeof import('vant/es')['RadioGroup']
+    VanTag: typeof import('vant/es')['Tag']
   }
 }

@@ -10,7 +10,7 @@ import { formatDateTime } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
 
 /**
- * 用户管理页面（仅管理员可访问，路由守卫已拦截普通用户）
+ * 用户管理页面（仅管理员可访问，路由守卫已拦截营销人员）
  *
  * 功能：用户列表、关键词搜索、新增用户（默认密码 123456）、
  *       删除用户、重置任意用户密码（管理员免原密码）。
@@ -260,7 +260,7 @@ async function handleDelete(id: string, name: string, username: string): Promise
               effect="plain"
               :type="row.username === 'admin' ? 'success' : 'info'"
             >
-              {{ row.username === 'admin' ? '管理员' : '普通用户' }}
+              {{ row.username === 'admin' ? '管理员' : '营销人员' }}
             </el-tag>
           </template>
         </el-table-column>

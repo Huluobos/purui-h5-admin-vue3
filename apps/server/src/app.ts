@@ -9,6 +9,8 @@ import adminStatsRouter from './routes/admin-stats.routes'
 import adminSubmissionsRouter from './routes/admin-submissions.routes'
 import adminUsersRouter from './routes/admin-users.routes'
 import entryRouter from './routes/entry.routes'
+import recognitionRouter from './routes/recognition.routes'
+import adminRecognitionRouter from './routes/admin-recognition.routes'
 import { ApiError, ErrorCode } from './utils/errors'
 import { sendSuccess } from './utils/response'
 
@@ -49,6 +51,9 @@ export function createApp(): Express {
   app.set('trust proxy', env.trustProxy)
 
   app.use(cors(corsOptions))
+  // 验光单上传走 base64 图片（约 1-3MB），单独放宽该路由的 body 限制；
+  // 必须注册在全局 100KB 限制之前，否则会先被全局中间件拦截。
+  app.use('/entry/recognition/recognize', express.json({ limit: '5mb' }))
   // 提交与登录请求体都很小，限制 100KB 防止大包攻击
   app.use(express.json({ limit: '100kb' }))
   app.use(requestLogger)
@@ -60,12 +65,16 @@ export function createApp(): Express {
 
   // H5 接口（无需登录）
   app.use('/entry', entryRouter)
+  // H5 验光单识别接口（无需登录，凭用户 id 关联）
+  app.use('/entry/recognition', recognitionRouter)
   // 后台接口（鉴权在各自路由内部）
   app.use('/admin/auth', adminAuthRouter)
   app.use('/admin/submissions', adminSubmissionsRouter)
   app.use('/admin/stats', adminStatsRouter)
   app.use('/admin/users', adminUsersRouter)
   app.use('/admin/activities', adminActivitiesRouter)
+  // 后台验光识别结果（鉴权在路由内部）
+  app.use('/admin/recognition', adminRecognitionRouter)
 
   // 404 与统一错误处理必须放在所有路由之后
   app.use(notFoundHandler)

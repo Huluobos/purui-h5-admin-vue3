@@ -9,6 +9,7 @@ import type {
 import type { CreateUserPayload, UserListItem } from '@/types/user'
 import type {
   GenderCode,
+  MarketerStats,
   StatsOverview,
   SubmissionFilter,
   SubmissionQuery,
@@ -18,7 +19,7 @@ import type {
 } from '@/types/submission'
 import { appConfig } from '@/config'
 import { buildSubmissionCsv, defaultExportFilename } from '@/utils/csv'
-import { formatChannel, toDateKey } from '@/utils/format'
+import { toDateKey } from '@/utils/format'
 import { API_ERROR_CODES, ApiBusinessError } from './error'
 
 /**
@@ -198,6 +199,8 @@ const mockActivities: ActivityDetail[] = [
     userName: '张三',
     logoUrl: 'https://cdn.example.com/logo-zhang.png',
     companyName: '普瑞教育',
+    companyLogoUrl: 'https://cdn.example.com/company-purui.png',
+    expectedAudience: 200,
     createdAt: '2026-11-10T09:00:00.000Z',
     updatedAt: '2026-12-01T14:00:00.000Z',
     fields: [
@@ -215,6 +218,8 @@ const mockActivities: ActivityDetail[] = [
     userName: '李四',
     logoUrl: '',
     companyName: '普瑞教育·武汉分校',
+    companyLogoUrl: '',
+    expectedAudience: null,
     createdAt: '2026-12-01T10:30:00.000Z',
     updatedAt: '2026-12-10T16:12:00.000Z',
     fields: [
@@ -229,6 +234,8 @@ const mockActivities: ActivityDetail[] = [
     userName: '王五',
     logoUrl: 'https://cdn.example.com/laodaixin.png',
     companyName: '',
+    companyLogoUrl: '',
+    expectedAudience: 50,
     createdAt: '2026-12-12T12:00:00.000Z',
     updatedAt: '2026-12-12T12:00:00.000Z',
     fields: [
@@ -251,7 +258,18 @@ function filterRecords(filter: SubmissionFilter): SubmissionRecord[] {
       if (!haystack.includes(keyword)) return false
     }
     if (typeof filter.gender === 'number' && record.gender !== filter.gender) return false
-    if (filter.channel && record.channel !== filter.channel) return false
+    // 按营销人员 ID 精确筛选
+    if (filter.marketerId && record.marketingUserId !== filter.marketerId) return false
+    // 按合作企业名称模糊筛选
+    if (filter.companyKeyword) {
+      const keyword = filter.companyKeyword.trim().toLowerCase()
+      if (!(record.enterpriseName ?? '').toLowerCase().includes(keyword)) return false
+    }
+    // 按活动名称模糊筛选
+    if (filter.activityName) {
+      const keyword = filter.activityName.trim().toLowerCase()
+      if (!(record.activityName ?? '').toLowerCase().includes(keyword)) return false
+    }
     // 按本地日期比较，与列表展示口径一致
     const dateKey = toDateKey(new Date(record.submittedAt))
     if (filter.startDate && dateKey < filter.startDate) return false
@@ -270,10 +288,6 @@ function countByDateKey(dateKey: string): number {
 function buildStats(): StatsOverview {
   const today = new Date()
   const todayKey = toDateKey(today)
-  // 近 7 天含今天，从 6 天前的 00:00 开始计算
-  const sevenDayStart = new Date()
-  sevenDayStart.setHours(0, 0, 0, 0)
-  sevenDayStart.setDate(sevenDayStart.getDate() - 6)
 
   const total = mockRecords.length
   // 模拟数据未按时间排序，需遍历取最大时间作为最新提交时间
@@ -298,27 +312,53 @@ function buildStats(): StatsOverview {
     { label: '未知', value: mockRecords.filter((record) => record.gender === 0).length }
   ]
 
-  // 渠道分布按中文名聚合，避免直接展示英文编码
-  const channelMap = new Map<string, number>()
-  for (const record of mockRecords) {
-    const label = formatChannel(record.channel)
-    channelMap.set(label, (channelMap.get(label) ?? 0) + 1)
-  }
-  const channelDistribution = [...channelMap.entries()]
-    .map(([label, value]) => ({ label, value }))
-    .sort((a, b) => b.value - a.value)
+  // 已创建活动数量 + 最近一次活动带来的新增提交数
+  const activityCount = mockActivities.length
+  const latestActivity = [...mockActivities].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt)
+  )[0]
+  const latestActivitySubmissionCount = latestActivity
+    ? mockRecords.filter((record) => record.marketingActivityId === latestActivity.id).length
+    : 0
 
   return {
     total,
     today: countByDateKey(todayKey),
-    last7Days: mockRecords.filter(
-      (record) => new Date(record.submittedAt).getTime() >= sevenDayStart.getTime()
-    ).length,
     latestSubmittedAt,
     trend,
     genderDistribution,
-    channelDistribution
+    activityCount,
+    latestActivitySubmissionCount
   }
+}
+
+/**
+ * 模拟营销人员维度统计（仅管理员看板使用）
+ *   - acquisition：各营销人员名下的提交数量；
+ *   - activityCount：各营销人员创建的活动数量。
+ */
+function buildMarketerStats(): MarketerStats {
+  const names = Array.from(
+    new Set(mockActivities.map((activity) => activity.userName).filter(Boolean))
+  )
+
+  const acquisition = names
+    .map((name) => ({
+      label: name,
+      value: mockRecords.filter((record) => record.marketerName === name).length
+    }))
+    .filter((item) => item.value > 0)
+    .sort((a, b) => b.value - a.value)
+
+  const activityCount = names
+    .map((name) => ({
+      label: name,
+      value: mockActivities.filter((activity) => activity.userName === name).length
+    }))
+    .filter((item) => item.value > 0)
+    .sort((a, b) => b.value - a.value)
+
+  return { acquisition, activityCount }
 }
 
 export const mockApi = {
@@ -412,6 +452,12 @@ export const mockApi = {
     return buildStats()
   },
 
+  /** 模拟营销人员维度统计（仅管理员看板使用） */
+  async marketerStats(): Promise<MarketerStats> {
+    await delay(240)
+    return buildMarketerStats()
+  },
+
   /** 模拟 CSV 导出：按当前筛选条件导出全量数据，而非仅当前页 */
   async exportCsv(filter: SubmissionFilter): Promise<{ blob: Blob; filename: string }> {
     await delay(400)
@@ -438,6 +484,8 @@ export const mockApi = {
         userName: a.userName,
         logoUrl: a.logoUrl,
         companyName: a.companyName,
+        companyLogoUrl: a.companyLogoUrl,
+        expectedAudience: a.expectedAudience,
         createdAt: a.createdAt,
         updatedAt: a.updatedAt
       }))
@@ -471,6 +519,8 @@ export const mockApi = {
       userName: user.name,
       logoUrl: payload.logoUrl || '',
       companyName: payload.companyName || '',
+      companyLogoUrl: payload.companyLogoUrl || '',
+      expectedAudience: payload.expectedAudience ?? null,
       createdAt: now,
       updatedAt: now,
       fields: payload.fields.map((f, idx) => ({

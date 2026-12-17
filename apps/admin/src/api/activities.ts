@@ -23,7 +23,7 @@ export interface ActivityListQuery {
   nameKeyword?: string
   /** 营销人员 ID 精确匹配 */
   userId?: string | number
-  /** 宣发企业名称模糊匹配 */
+  /** 合作企业名称模糊匹配 */
   companyKeyword?: string
   /** 创建时间起点（YYYY-MM-DD） */
   startDate?: string

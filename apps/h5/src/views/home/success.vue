@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { revokeBatch } from '@/api/entry'
 import BrandHeader from '@/components/BrandHeader.vue'
-import { clearSubmitted } from '@/utils/submissionStore'
+import { clearSubmitted, getLatestSubmitted, getSubmitted } from '@/utils/submissionStore'
 
 /**
  * 批量提交成功页
@@ -18,6 +18,8 @@ const router = useRouter()
 interface SuccessSummary {
   /** 当前活动 ID（用于「再次提交」带回同个活动） */
   activityId?: string
+  /** 用户 id（entries 表行 id），报告解读页凭此关联验光单 */
+  userId?: number
   recordId: string
   submittedAt: string
   personCount: number
@@ -36,17 +38,45 @@ const revoking = ref(false)
 /** 是否显示"再次提交"按钮：仅重新扫码进来时 = 1 */
 const canResubmit = computed(() => route.query.canResubmit === '1')
 
+/**
+ * 恢复成功页数据（多来源兜底）：
+ *   ① sessionStorage（首次提交直达写入）
+ *   ② localStorage 按 activityId（重新扫码进入）
+ *   ③ localStorage 最近一条（浏览器刷新 / 识别页返回）
+ * 恢复后回写 sessionStorage，保证后续识别页返回仍可用。
+ */
+function restoreSummary(): SuccessSummary | null {
+  // ① sessionStorage
+  try {
+    const raw = sessionStorage.getItem('entry_success_summary')
+    if (raw) {
+      const parsed = JSON.parse(raw) as SuccessSummary
+      if (parsed && parsed.recordId) return parsed
+    }
+  } catch {
+    // 忽略损坏数据，继续兜底
+  }
+  // ② localStorage 按 activityId
+  const routeActivityId = (route.query.activityId as string) ||
+    (route.params.activityId as string) || ''
+  const byActivity = routeActivityId ? getSubmitted(routeActivityId) : null
+  if (byActivity && byActivity.recordId) return byActivity as SuccessSummary
+  // ③ localStorage 最近一条
+  const latest = getLatestSubmitted()
+  return latest ? (latest as SuccessSummary) : null
+}
+
 onMounted(() => {
-  const raw = sessionStorage.getItem('entry_success_summary')
-  if (raw) {
+  const restored = restoreSummary()
+  summary.value = restored
+  if (restored) {
+    // 回写，保证从识别页返回、刷新等场景仍可读到
     try {
-      summary.value = JSON.parse(raw) as SuccessSummary
+      sessionStorage.setItem('entry_success_summary', JSON.stringify(restored))
     } catch {
-      summary.value = null
+      // 忽略
     }
   }
-  // 成功页只用来展示，清掉避免同一会话二次进入显示过期数据
-  sessionStorage.removeItem('entry_success_summary')
 })
 
 /** 格式化提交时间，仅显示日期（YYYY/M/D） */
@@ -66,6 +96,18 @@ const submittedAtText = computed(() => {
  * 2. 清掉 localStorage 本地记录；
  * 3. 跳回同活动首页，用户可重新填写（手机号唯一约束不再命中已软删记录）。
  */
+/** 进入验光报告解读页，带上用户 id、记录编号与活动 id */
+function goRecognition(): void {
+  router.push({
+    name: 'recognition',
+    query: {
+      userId: String(summary.value?.userId ?? ''),
+      recordId: summary.value?.recordId ?? '',
+      activityId: summary.value?.activityId ?? ''
+    }
+  })
+}
+
 async function handleResubmit(): Promise<void> {
   const activityId = summary.value?.activityId
   const batchRequestId = summary.value?.batchRequestId
@@ -149,7 +191,7 @@ async function handleResubmit(): Promise<void> {
           <p class="text-secondary mb-12">如需进一步咨询，可点击下方按钮：</p>
 
           <div class="actions__grid">
-            <van-button type="primary" block class="mb-12" disabled>
+            <van-button type="primary" block class="mb-12" @click="goRecognition">
               报告解读
             </van-button>
             <van-button type="primary" block plain class="mb-12" disabled>

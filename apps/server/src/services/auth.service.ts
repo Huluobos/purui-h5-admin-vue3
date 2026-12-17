@@ -20,7 +20,7 @@ interface AuthContext {
 
 /**
  * 数据库行 → 前端 AdminUser（id 统一为字符串）
- * 权限简化：username === 'admin' 即管理员，其余为普通用户。
+ * 权限简化：username === 'admin' 即管理员，其余为营销人员。
  */
 function toAdminUser(row: { id: number; username: string; name: string }): AdminUser {
   const role: UserRole = row.username === 'admin' ? 'admin' : 'user'

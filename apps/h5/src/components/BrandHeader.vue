@@ -3,11 +3,11 @@ import { computed } from 'vue'
 import { appConfig } from '@/config'
 
 /**
- * 页面头部：品牌 logo + 宣发企业名称
+ * 页面头部：品牌 logo + 合作企业名称
  * logo 使用外链地址（见 src/config），不打包进产物，减少首屏体积。
  */
 interface Props {
-  /** 宣发企业名称（副标题） */
+  /** 合作企业名称（副标题） */
   subtitle?: string
   /** 宣发活动专属 logo URL，优先级高于 appConfig.logo */
   logo?: string
@@ -26,7 +26,7 @@ const displayLogo = computed(() => props.logo || appConfig.logo)
   <div class="brand">
     <!-- logo 独占一行、居中、高度自适应 -->
     <img class="brand__logo" :src="displayLogo" :alt="appConfig.title" />
-    <!-- 仅保留宣发企业名称（原项目名称已移除） -->
+    <!-- 仅保留合作企业名称（原项目名称已移除） -->
     <p v-if="subtitle" class="brand__subtitle">{{ subtitle }}</p>
   </div>
 </template>

@@ -27,9 +27,9 @@ export interface CreateUserPayload {
   name: string
 }
 
-/** 修改密码入参：管理员重置时只传 newPassword；普通用户改自己时需带 oldPassword */
+/** 修改密码入参：管理员重置时只传 newPassword；营销人员改自己时需带 oldPassword */
 export interface ChangePasswordPayload {
   newPassword: string
-  /** 普通用户改自己密码时必填，管理员重置时不传或忽略 */
+  /** 营销人员改自己密码时必填，管理员重置时不传或忽略 */
   oldPassword?: string
 }

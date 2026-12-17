@@ -74,7 +74,7 @@ export interface MarketingActivity {
   userName: string
   /** 宣发 logo URL（空串兜底） */
   logoUrl: string
-  /** 宣发企业名称（空串兜底） */
+  /** 合作企业名称（空串兜底） */
   companyName: string
   /** 创建时间（ISO 8601） */
   createdAt: string
@@ -167,7 +167,9 @@ export interface BatchSubmitPayload {
 
 /** 批量提交响应里的一条人（家长 / 孩子各自返回一条） */
 export interface BatchSubmitPersonResult {
-  /** 记录主键，后台按此查询 */
+  /** 用户 id（entries 表数据库行 id），验光单识别等后续功能凭此关联 */
+  id: number
+  /** 记录编号，后台按此查询 */
   recordId: string
   name: string
   mobile: string

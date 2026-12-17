@@ -145,7 +145,7 @@ export async function deleteUser(
  *
  * 1. operator 是管理员（role === 'admin'）：可以给任意用户重置密码，
  *    **免原密码**，相当于「管理员重置他人密码」或「管理员改自己密码」。
- * 2. operator 是普通用户：只能改自己的密码，
+ * 2. operator 是营销人员：只能改自己的密码，
  *    **必须传 oldPassword**，验证正确后才能更新。
  *
  * 所有密码修改后，目标用户的全部会话会被吊销，强制重新登录。
@@ -156,7 +156,7 @@ export async function changePassword(
   operator: AdminUser,
   context: AuditContext,
   options?: {
-    /** 普通用户改自己密码时必填原密码，管理员重置时不传 */
+    /** 营销人员改自己密码时必填原密码，管理员重置时不传 */
     oldPassword?: string
   }
 ): Promise<void> {
@@ -175,7 +175,7 @@ export async function changePassword(
     return
   }
 
-  // ---- 路径 2：普通用户，只能改自己，必须传原密码 ----
+  // ---- 路径 2：营销人员，只能改自己，必须传原密码 ----
   if (operator.id !== targetUserId) {
     throw new ApiError(ErrorCode.FORBIDDEN, '当前账号只能修改自己的密码')
   }

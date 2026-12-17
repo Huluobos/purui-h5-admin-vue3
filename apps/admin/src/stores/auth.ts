@@ -25,8 +25,8 @@ export const useAuthStore = defineStore('auth', () => {
   const canExport = computed(() => isAdmin.value)
   /** 展示名称：优先姓名，其次账号 */
   const displayName = computed(() => user.value?.name || user.value?.username || '未登录')
-  /** 角色中文名 */
-  const roleLabel = computed(() => (isAdmin.value ? '管理员' : '普通用户'))
+  /** 角色中文名：管理员（系统管理员）/ 营销人员 */
+  const roleLabel = computed(() => (isAdmin.value ? '管理员' : '营销人员'))
 
   /** 登录并持久化令牌 */
   async function login(payload: LoginPayload): Promise<void> {

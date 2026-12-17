@@ -10,8 +10,13 @@ export type GenderCode = 0 | 1 | 2
 
 /**
  * 用户角色（简化版）：
- *   username === 'admin' 即为管理员，其余账号均为普通用户。
+ *   username === 'admin' 即为管理员（系统管理员），其余账号均为营销人员。
  *   仅用于前端展示标签和后端统一判断。
+ *
+ * 项目中的三类身份：
+ *   - 扫码用户（客户）：H5 端提交表单的终端用户，数据存放在 entries 表；
+ *   - 营销人员：登录后台的渠道/管理端账号，除管理员外均为营销人员；
+ *   - 管理员：admin 账号，拥有全量数据可见性与全部管理操作权限。
  */
 export type UserRole = 'admin' | 'user'
 
@@ -88,6 +93,10 @@ export interface ActivityListItem {
   userName: string
   logoUrl: string
   companyName: string
+  /** 合作企业 logo 图片 URL（选填，空串表示未设置） */
+  companyLogoUrl: string
+  /** 活动人数预估（选填，null 表示未填写） */
+  expectedAudience: number | null
   createdAt: string
   updatedAt: string
 }
@@ -107,6 +116,8 @@ export interface ActivityDetail {
   userName: string
   logoUrl: string
   companyName: string
+  companyLogoUrl: string
+  expectedAudience: number | null
   createdAt: string
   updatedAt: string
   /** 表单组件配置列表，按创建顺序返回 */
@@ -125,6 +136,10 @@ export interface CreateActivityInput {
   userId: string
   logoUrl: string
   companyName: string
+  /** 合作企业 logo（选填，空串表示未设置） */
+  companyLogoUrl: string
+  /** 活动人数预估（选填，null 表示未填写） */
+  expectedAudience: number | null
   /** 组件配置列表（至少 1 个） */
   fields: Array<{
     componentId: ComponentId
@@ -164,6 +179,8 @@ export interface BatchSubmitInput {
 
 /** 单条提交记录（后台列表 / 详情读取结构） */
 export interface SubmissionRecord {
+  /** 数据库行 id：H5 用户 id（区分于可登录后台的营销人员 id） */
+  id: number
   recordId: string
   name: string
   mobile: string
@@ -199,7 +216,7 @@ export interface SubmissionRecord {
   marketingUserId?: string
   /** 联表查询：活动名称 */
   activityName?: string
-  /** 联表查询：宣发企业 */
+  /** 联表查询：合作企业名称 */
   enterpriseName?: string
   /** 联表查询：营销人员姓名 */
   marketerName?: string
@@ -209,11 +226,16 @@ export interface SubmissionRecord {
 export interface SubmissionFilter {
   keyword?: string
   gender?: GenderCode
-  channel?: string
   startDate?: string
   endDate?: string
-  /** 新增：按营销活动筛选（活动 ID 字符串，后台传参） */
+  /** 按营销活动 ID 精确筛选（后台传参） */
   activityId?: string
+  /** 按营销人员 ID 精确筛选（仅管理员可用；营销人员由服务端强制为自己） */
+  marketerId?: string
+  /** 按合作企业名称模糊筛选 */
+  companyKeyword?: string
+  /** 按活动名称模糊筛选 */
+  activityName?: string
 }
 
 /** 分页结果（与前端 PageResult 一致） */
@@ -247,15 +269,39 @@ export interface DistributionItem {
   value: number
 }
 
-/** 数据看板总览（与前端 StatsOverview 一致） */
+/**
+ * 数据看板总览（与前端 StatsOverview 一致）
+ *
+ * 数据可见性由服务端按登录角色强制：营销人员只能看到自己名下的提交记录，
+ * 管理员看到全量。所有统计口径都不再包含「近 7 天」与「来源渠道分布」。
+ */
 export interface StatsOverview {
+  /** 累计提交记录数 */
   total: number
+  /** 今日新增记录数 */
   today: number
-  last7Days: number
+  /** 最近一条记录的提交时间（ISO 8601 字符串），无数据时为空字符串 */
   latestSubmittedAt: string
+  /** 近 N 天提交趋势，默认 14 天，见 appConfig.trendDays */
   trend: TrendPoint[]
+  /** 性别分布 */
   genderDistribution: DistributionItem[]
-  channelDistribution: DistributionItem[]
+  /** 已创建活动数量（当前可见范围内） */
+  activityCount: number
+  /** 最近一次创建的活动带来的新增提交数（无活动时为 0） */
+  latestActivitySubmissionCount: number
+}
+
+/**
+ * 营销人员维度统计（仅管理员可见）
+ *   - acquisition：获客统计，y 轴为提交数量、x 轴为营销人员名称；
+ *   - activityCount：活动数量统计，y 轴为创建的活动数量、x 轴为营销人员名称。
+ */
+export interface MarketerStats {
+  /** 营销人员获客统计：按提交数量倒序 */
+  acquisition: DistributionItem[]
+  /** 营销人员活动数量统计：按活动数量倒序 */
+  activityCount: DistributionItem[]
 }
 
 /** 登录结果（与前端 LoginResult 一致） */

@@ -65,7 +65,7 @@ export interface SubmissionRecord {
   marketingUserId?: string
   /** 联表查询：活动名称 */
   activityName?: string
-  /** 联表查询：宣发企业 */
+  /** 联表查询：合作企业 */
   enterpriseName?: string
   /** 联表查询：营销人员姓名 */
   marketerName?: string
@@ -77,12 +77,21 @@ export interface SubmissionFilter {
   keyword?: string
   /** 性别精确筛选 */
   gender?: GenderCode
-  /** 来源渠道精确筛选 */
-  channel?: string
   /** 提交开始日期（YYYY-MM-DD，含当天） */
   startDate?: string
   /** 提交结束日期（YYYY-MM-DD，含当天） */
   endDate?: string
+  /** 按营销活动 ID 精确筛选 */
+  activityId?: string
+  /**
+   * 按营销人员 ID 精确筛选。
+   * 仅管理员可用；营销人员由服务端强制限定为自己，前端隐藏该条件。
+   */
+  marketerId?: string
+  /** 按合作企业名称模糊筛选 */
+  companyKeyword?: string
+  /** 按活动名称模糊筛选 */
+  activityName?: string
 }
 
 /** 列表查询参数 = 筛选条件 + 分页 */
@@ -133,20 +142,36 @@ export interface DistributionItem {
   value: number
 }
 
-/** 数据看板总览 */
+/**
+ * 数据看板总览
+ *
+ * 数据可见性由服务端按登录角色强制：营销人员只能看到自己名下的提交记录。
+ */
 export interface StatsOverview {
   /** 累计提交记录数 */
   total: number
   /** 今日新增记录数 */
   today: number
-  /** 近 7 天（含今天）新增记录数 */
-  last7Days: number
   /** 最近一条记录的提交时间（ISO 8601 字符串），无数据时为空字符串 */
   latestSubmittedAt: string
   /** 近 N 天提交趋势，默认 14 天，见 appConfig.trendDays */
   trend: TrendPoint[]
   /** 性别分布 */
   genderDistribution: DistributionItem[]
-  /** 来源渠道分布 */
-  channelDistribution: DistributionItem[]
+  /** 已创建活动数量（当前可见范围内） */
+  activityCount: number
+  /** 最近一次创建的活动带来的新增提交数（无活动时为 0） */
+  latestActivitySubmissionCount: number
+}
+
+/**
+ * 营销人员维度统计（仅管理员可见）
+ *   - acquisition：获客统计，y 轴为提交数量、x 轴为营销人员名称；
+ *   - activityCount：活动数量统计，y 轴为创建的活动数量、x 轴为营销人员名称。
+ */
+export interface MarketerStats {
+  /** 营销人员获客统计 */
+  acquisition: DistributionItem[]
+  /** 营销人员活动数量统计 */
+  activityCount: DistributionItem[]
 }

@@ -28,6 +28,8 @@ export const API_ERROR_CODES = {
   MOBILE_DUPLICATED: 40901,
   /** 账号已存在 */
   ACCOUNT_EXISTS: 40902,
+  /** OCR 识别不清晰，前端提示重拍 */
+  OCR_LOW_CONFIDENCE: 42201,
   /** 服务端内部错误 */
   SERVER_ERROR: 50000
 } as const

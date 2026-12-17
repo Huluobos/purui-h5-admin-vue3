@@ -9,7 +9,8 @@ import { hashToken } from '../utils/token'
  * 令牌通过 Authorization: Bearer <token> 携带，服务端按令牌哈希查询有效会话，
  * 登录失效统一返回 HTTP 401 + 业务码 40101，前端据此清理登录态并跳转登录页。
  *
- * 权限简化：username === 'admin' 即管理员，其余账号均为普通用户。
+ * 权限简化：username === 'admin' 即管理员（系统管理员），其余账号均为营销人员。
+ * 营销人员的数据可见范围由 utils/scope.ts 统一处理。
  */
 
 /** 从请求头解析令牌 */
@@ -32,7 +33,7 @@ async function authenticate(req: Request): Promise<void> {
   if (!session) {
     throw new ApiError(ErrorCode.UNAUTHORIZED, '登录已失效，请重新登录')
   }
-  // 权限简化：username 为 admin 即管理员，其余均为普通用户
+  // 权限简化：username 为 admin 即管理员，其余均为营销人员
   const role: UserRole = session.username === 'admin' ? 'admin' : 'user'
   req.admin = {
     id: String(session.user_id),

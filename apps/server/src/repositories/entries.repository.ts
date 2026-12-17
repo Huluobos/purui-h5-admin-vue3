@@ -6,6 +6,7 @@ import type {
   SubmissionFilter,
   SubmissionRecord
 } from '../types/domain'
+import { applyScope, type DataScope } from '../utils/scope'
 
 /**
  * 提交记录数据访问层
@@ -73,7 +74,7 @@ type EntryRow = {
   parent_record_id: string | null
   marketing_activity_id: number | null
   marketing_user_id: number | null
-  // 联表字段：活动名称、宣发企业、营销人员名称（均来自 marketing_activities / users）
+  // 联表字段：活动名称、合作企业、营销人员名称（均来自 marketing_activities / users）
   activity_name: string | null
   company_name: string | null
   marketer_name: string | null
@@ -82,7 +83,7 @@ type EntryRow = {
 /** 查询列，与 mapEntry 一一对应
  * 含 3 个 LEFT JOIN：
  *   - p   →  parent entries（家长 record_id）
- *   - act →  marketing_activities（活动名称、宣发企业）
+ *   - act →  marketing_activities（活动名称、合作企业）
  *   - m   →  users（营销人员姓名，marketing_user_id 指向 users.id）
  */
 const ENTRY_COLUMNS = `
@@ -106,6 +107,7 @@ const ENTRY_FROM = `
 /** 数据库行 → 接口返回结构（驼峰） */
 function mapEntry(row: EntryRow): SubmissionRecord {
   return {
+    id: row.id,
     recordId: row.record_id,
     name: row.name,
     mobile: row.mobile,
@@ -129,7 +131,7 @@ function mapEntry(row: EntryRow): SubmissionRecord {
     ...(row.parent_record_id ? { parentRecordId: row.parent_record_id } : {}),
     ...(row.marketing_activity_id ? { marketingActivityId: String(row.marketing_activity_id) } : {}),
     ...(row.marketing_user_id ? { marketingUserId: String(row.marketing_user_id) } : {}),
-    // 联表得到的名称字段（活动名称、宣发企业、营销人员名称）
+    // 联表得到的名称字段（活动名称、合作企业、营销人员名称）
     ...(row.activity_name ? { activityName: row.activity_name } : {}),
     ...(row.company_name ? { enterpriseName: row.company_name } : {}),
     ...(row.marketer_name ? { marketerName: row.marketer_name } : {})
@@ -148,14 +150,30 @@ function escapeLike(value: string): string {
 interface WhereFragment {
   text: string
   params: unknown[]
+  /**
+   * WHERE 中是否引用了 marketing_activities 的别名 act。
+   * COUNT 查询用最小 FROM，只有需要按活动名称 / 合作企业筛选时才 JOIN，
+   * 否则会报 `missing FROM-clause entry for table "act"`。
+   */
+  needsActivityJoin: boolean
 }
 
 /**
  * 构造列表/导出共用的筛选条件
+ *
+ * 可见范围（scope）与筛选条件是两层独立的约束：
+ *   - scope 由服务端按登录角色推导，营销人员恒定被限定为自己名下；
+ *   - filter 是用户在界面上主动选择的条件，管理员才有多维度筛选能力。
+ *
  * @param filter 筛选条件
+ * @param scope  数据可见范围
  * @param timeZone 业务时区，用于把 submitted_at 换算成自然日
  */
-function buildFilterWhere(filter: SubmissionFilter, timeZone: string): WhereFragment {
+function buildFilterWhere(
+  filter: SubmissionFilter,
+  scope: DataScope,
+  timeZone: string
+): WhereFragment {
   const conditions: string[] = ['e.deleted_at IS NULL']
   const params: unknown[] = []
   const placeholder = (value: unknown): string => {
@@ -174,16 +192,34 @@ function buildFilterWhere(filter: SubmissionFilter, timeZone: string): WhereFrag
     conditions.push(`e.gender = ${placeholder(filter.gender)}`)
   }
 
-  if (filter.channel) {
-    conditions.push(`e.channel = ${placeholder(filter.channel)}`)
-  }
-
-  // 新增：营销活动筛选（string → number）
+  // 按营销活动 ID 精确筛选
   if (filter.activityId) {
     const numericId = Number(filter.activityId)
     if (!Number.isNaN(numericId)) {
       conditions.push(`e.marketing_activity_id = ${placeholder(numericId)}`)
     }
+  }
+
+  // 按营销人员 ID 精确筛选（仅管理员会走到这里，营销人员由 scope 强制）
+  if (filter.marketerId) {
+    const numericId = Number(filter.marketerId)
+    if (!Number.isNaN(numericId)) {
+      conditions.push(`e.marketing_user_id = ${placeholder(numericId)}`)
+    }
+  }
+
+  // 按合作企业名称模糊筛选（关联 marketing_activities.company_name）
+  if (filter.companyKeyword) {
+    conditions.push(
+      `act.company_name ILIKE ${placeholder(`%${escapeLike(filter.companyKeyword)}%`)} ESCAPE '\\'`
+    )
+  }
+
+  // 按活动名称模糊筛选（关联 marketing_activities.name）
+  if (filter.activityName) {
+    conditions.push(
+      `act.name ILIKE ${placeholder(`%${escapeLike(filter.activityName)}%`)} ESCAPE '\\'`
+    )
   }
 
   // 时区占位符按需创建，避免传入未被引用的参数
@@ -205,7 +241,29 @@ function buildFilterWhere(filter: SubmissionFilter, timeZone: string): WhereFrag
     )
   }
 
-  return { text: `WHERE ${conditions.join(' AND ')}`, params }
+  // 数据可见范围：营销人员只能看到自己名下的记录
+  applyScope(conditions, scope, 'e.marketing_user_id', placeholder)
+
+  return {
+    text: `WHERE ${conditions.join(' AND ')}`,
+    params,
+    needsActivityJoin: Boolean(filter.companyKeyword || filter.activityName)
+  }
+}
+
+/**
+ * COUNT 查询用的最小 FROM 子句
+ *
+ * 列表查询用 ENTRY_FROM（3 个 LEFT JOIN），但统计总数时只需要 entries 主表；
+ * 仅当筛选条件引用了活动别名 act 时才补上 marketing_activities 的 JOIN。
+ * 三个 JOIN 都是 1:1（主键关联），补 JOIN 不会放大行数。
+ */
+function buildCountFrom(where: WhereFragment): string {
+  if (!where.needsActivityJoin) return 'entries e'
+  return `
+    entries e
+    LEFT JOIN marketing_activities act ON act.id = e.marketing_activity_id AND act.deleted_at IS NULL
+  `
 }
 
 // ===========================================================================
@@ -334,6 +392,19 @@ export async function findEntryByRequestId(requestId: string): Promise<Submissio
   return row ? mapEntry(row) : null
 }
 
+/** 按数据库行 id（用户 id）查询未删除记录，供验光单识别接口鉴权关联 */
+export async function findActiveEntryById(id: number): Promise<SubmissionRecord | null> {
+  if (!Number.isInteger(id) || id <= 0) return null
+  const { rows } = await pool.query<EntryRow>(
+    `SELECT ${ENTRY_COLUMNS} FROM ${ENTRY_FROM}
+      WHERE e.id = $1 AND e.deleted_at IS NULL
+      LIMIT 1`,
+    [id]
+  )
+  const row = rows[0]
+  return row ? mapEntry(row) : null
+}
+
 /** 判断手机号是否已存在（仅未删除记录参与唯一校验） */
 export async function existsActiveMobile(mobile: string): Promise<boolean> {
   const { rows } = await pool.query<{ exists: boolean }>(
@@ -343,14 +414,18 @@ export async function existsActiveMobile(mobile: string): Promise<boolean> {
   return rows[0]?.exists === true
 }
 
-/** 分页查询提交记录，默认按提交时间倒序 */
+/**
+ * 分页查询提交记录，默认按提交时间倒序
+ * @param scope 数据可见范围（营销人员只能看到自己的记录）
+ */
 export async function listEntries(
   filter: SubmissionFilter,
   page: number,
   pageSize: number,
-  timeZone: string
+  timeZone: string,
+  scope: DataScope
 ): Promise<PageResult<SubmissionRecord>> {
-  const where = buildFilterWhere(filter, timeZone)
+  const where = buildFilterWhere(filter, scope, timeZone)
   const offset = (page - 1) * pageSize
   const limitPlaceholder = `$${where.params.length + 1}`
   const offsetPlaceholder = `$${where.params.length + 2}`
@@ -364,7 +439,7 @@ export async function listEntries(
       [...where.params, pageSize, offset]
     ),
     pool.query<{ total: number }>(
-      `SELECT count(*)::bigint AS total FROM entries e ${where.text}`,
+      `SELECT count(*)::bigint AS total FROM ${buildCountFrom(where)} ${where.text}`,
       where.params
     )
   ])
@@ -433,12 +508,16 @@ export async function hasActiveEntryInActivity(activityId: string): Promise<bool
   return rows[0]?.exists === true
 }
 
-/** 按筛选条件查询全量记录（CSV 导出用） */
+/**
+ * 按筛选条件查询全量记录（CSV 导出用）
+ * @param scope 数据可见范围（营销人员只能导出自己的记录）
+ */
 export async function listEntriesForExport(
   filter: SubmissionFilter,
-  timeZone: string
+  timeZone: string,
+  scope: DataScope
 ): Promise<SubmissionRecord[]> {
-  const where = buildFilterWhere(filter, timeZone)
+  const where = buildFilterWhere(filter, scope, timeZone)
   const { rows } = await pool.query<EntryRow>(
     `SELECT ${ENTRY_COLUMNS} FROM ${ENTRY_FROM}
       ${where.text} ORDER BY e.submitted_at DESC, e.id DESC`,

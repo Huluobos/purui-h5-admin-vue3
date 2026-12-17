@@ -25,6 +25,8 @@ export const ErrorCode = {
   ACTIVITY_NOT_FOUND: 40402,
   /** 账号已存在（新增用户时账号重复） */
   ACCOUNT_EXISTED: 40902,
+  /** OCR 识别置信度太低或无可识别文字，前端提示重拍 */
+  OCR_LOW_CONFIDENCE: 42201,
   /** 服务端内部错误 */
   SERVER_ERROR: 50000
 } as const
@@ -49,6 +51,7 @@ const HTTP_STATUS_BY_CODE: Record<number, number> = {
   [ErrorCode.RECORD_NOT_FOUND]: 200,
   [ErrorCode.ACTIVITY_NOT_FOUND]: 200,
   [ErrorCode.ACCOUNT_EXISTED]: 200,
+  [ErrorCode.OCR_LOW_CONFIDENCE]: 200,
   [ErrorCode.SERVER_ERROR]: 500
 }
 

@@ -21,7 +21,7 @@ import { emptyToUndefined, parseInput } from '../utils/validation'
  *   DELETE /admin/users/:id          删除用户（仅管理员，admin 禁止删除）
  *   POST   /admin/users/:id/password 修改密码
  *     · 管理员 → 免原密码，可改任何人（含自己）
- *     · 普通用户 → 只能改自己，必须传 oldPassword
+ *     · 营销人员 → 只能改自己，必须传 oldPassword
  *
  * 所有密码修改后，目标用户全部会话会被吊销，强制重新登录。
  */
@@ -118,13 +118,13 @@ router.delete(
 )
 
 // ===========================================================================
-// 修改密码（管理员重置 / 普通用户改自己）
+// 修改密码（管理员重置 / 营销人员改自己）
 // ===========================================================================
 
 /**
  * 请求体：
  * - newPassword  必填（至少 6 位）
- * - oldPassword  普通用户改自己时必填；管理员重置时不传或忽略
+ * - oldPassword  营销人员改自己时必填；管理员重置时不传或忽略
  */
 const changePasswordBodySchema = z.object({
   newPassword: z

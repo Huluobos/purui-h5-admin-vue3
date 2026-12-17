@@ -30,7 +30,7 @@ const FIELD_LABELS: Record<string, string> = {
   activityName: '活动名称',
   userId: '营销人员',
   logoUrl: '宣发 logo',
-  companyName: '宣发企业',
+  companyName: '合作企业',
   fields: '表单组件配置',
   componentId: '组件类型',
   isRequired: '是否必填',

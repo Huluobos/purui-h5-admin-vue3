@@ -127,6 +127,8 @@ async function handleSubmit(): Promise<void> {
     // 把 summary 存 sessionStorage，成功页从 query 读 summary
     const summary = {
       activityId: activity.value.id,
+      // 用户 id：取家长记录的 entries.id，供验光报告解读页关联
+      userId: batch.find((p) => !p.isChild)?.id ?? batch[0]?.id ?? 0,
       recordId: batch[0]?.recordId ?? '',
       submittedAt: batch[0]?.submittedAt ?? new Date().toISOString(),
       personCount: batch.length,

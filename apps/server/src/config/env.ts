@@ -27,7 +27,12 @@ const envSchema = z.object({
     .enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'])
     .default('info'),
   SEED_ADMIN_USERNAME: z.string().default('admin'),
-  SEED_ADMIN_NAME: z.string().default('系统管理员')
+  SEED_ADMIN_NAME: z.string().default('系统管理员'),
+  // 百度智能云 OCR：通用文字识别（标准含位置版）
+  // 不设为必填：避免未使用 OCR 的环境（如本地 seed/verify）启动即失败；
+  // 真正调用 OCR 时在 ocr.service 里校验并给出明确错误。
+  BAIDU_OCR_API_KEY: z.string().default(''),
+  BAIDU_OCR_SECRET_KEY: z.string().default('')
 })
 
 const parsed = envSchema.safeParse(process.env)
@@ -89,5 +94,10 @@ export const env = {
   seed: {
     adminUsername: raw.SEED_ADMIN_USERNAME,
     adminName: raw.SEED_ADMIN_NAME
+  },
+  /** 百度智能云 OCR 凭证 */
+  baiduOcr: {
+    apiKey: raw.BAIDU_OCR_API_KEY,
+    secretKey: raw.BAIDU_OCR_SECRET_KEY
   }
 } as const

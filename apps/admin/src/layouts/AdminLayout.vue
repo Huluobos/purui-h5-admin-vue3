@@ -63,7 +63,7 @@ interface PwdFormState {
 const pwdForm = reactive<PwdFormState>({ oldPassword: '', newPassword: '', confirmPassword: '' })
 const pwdFormRef = ref()
 const pwdFormRules = computed(() => ({
-  // 管理员免原密码，普通用户必须填
+  // 管理员免原密码，营销人员必须填
   oldPassword: isAdmin.value
     ? []
     : [{ required: true, message: '请输入原密码', trigger: 'blur' }],
@@ -112,7 +112,7 @@ async function handleChangePasswordSubmit(): Promise<void> {
   try {
     await changePassword(userId, {
       newPassword: pwdForm.newPassword,
-      // 管理员免原密码，普通用户必须带上
+      // 管理员免原密码，营销人员必须带上
       oldPassword: isAdmin.value ? undefined : pwdForm.oldPassword
     })
     ElMessage.success('密码修改成功，即将跳转登录页')

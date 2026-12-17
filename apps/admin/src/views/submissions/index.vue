@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Download, Refresh, Search } from '@element-plus/icons-vue'
 import { deleteSubmission, exportSubmissions, fetchSubmissions } from '@/api/submissions'
+import { fetchVisionMap, type VisionInfo } from '@/api/recognition'
 import { API_ERROR_CODES, ApiBusinessError } from '@/api/error'
-import { appConfig, CHANNEL_OPTIONS, GENDER_OPTIONS } from '@/config'
+import { fetchUsers } from '@/api/users'
+import { appConfig, GENDER_OPTIONS } from '@/config'
 import { useAuthStore } from '@/stores/auth'
 import { useDashboardStore } from '@/stores/dashboard'
 import type {
@@ -14,20 +16,29 @@ import type {
   SubmissionQuery,
   SubmissionRecord
 } from '@/types/submission'
+import type { UserListItem } from '@/types/user'
 import { defaultExportFilename, downloadBlob } from '@/utils/csv'
 import { formatDateTime, formatGender } from '@/utils/format'
 
 /**
  * 提交记录列表
- * 支持关键词、性别、渠道、提交日期组合筛选，分页浏览，管理员可导出当前筛选结果。
+ *
+ * 筛选条件：关键词、性别、营销人员、合作企业、活动名称、提交日期。
+ * 数据可见性由服务端按登录角色强制：
+ *   - 营销人员只能看到自己名下的记录，此时「营销人员」筛选条件隐藏；
+ *   - 管理员可见全量数据，可按营销人员进一步筛选。
  */
 interface FilterState {
   /** 关键词：姓名 / 手机号 */
   keyword: string
   /** 性别，'' 表示全部 */
   gender: GenderCode | ''
-  /** 来源渠道，'' 表示全部 */
-  channel: string
+  /** 营销人员 ID，'' 表示全部（仅管理员可用） */
+  marketerId: string
+  /** 合作企业名称，模糊搜索 */
+  companyKeyword: string
+  /** 活动名称，模糊搜索 */
+  activityName: string
   /** 提交日期区间（开始、结束，格式 YYYY-MM-DD） */
   dateRange: [string, string] | null
 }
@@ -40,11 +51,15 @@ const dashboardStore = useDashboardStore()
 const filters = reactive<FilterState>({
   keyword: '',
   gender: '',
-  channel: '',
+  marketerId: '',
+  companyKeyword: '',
+  activityName: '',
   dateRange: null
 })
 
 const list = ref<SubmissionRecord[]>([])
+/** 视力识别结果：recordId → VisionInfo，用于"视力"列展示 */
+const visionMap = ref<Record<string, VisionInfo>>({})
 const total = ref(0)
 const page = ref(1)
 // 显式声明 number，避免 appConfig 的 as const 让 ref 被推断成字面量类型 20
@@ -53,13 +68,30 @@ const loading = ref(false)
 const exporting = ref(false)
 /** 正在删除的记录 ID：用于只让当前行按钮显示 loading，防止重复点击 */
 const deletingId = ref('')
+/** 营销人员下拉选项（仅管理员需要，用于筛选） */
+const marketerOptions = ref<UserListItem[]>([])
+
+/** 是否为管理员：决定「营销人员」筛选条件是否展示 */
+const showMarketerFilter = computed(() => authStore.isAdmin)
+
+/** 加载营销人员下拉选项（仅管理员需要） */
+async function loadMarketerOptions(): Promise<void> {
+  if (!showMarketerFilter.value) return
+  try {
+    marketerOptions.value = await fetchUsers()
+  } catch {
+    // 下拉为空不阻塞列表加载
+  }
+}
 
 /** 组装筛选条件（导出接口复用，不含分页） */
 function buildFilter(): SubmissionFilter {
   return {
     keyword: filters.keyword.trim() || undefined,
     gender: filters.gender === '' ? undefined : filters.gender,
-    channel: filters.channel || undefined,
+    marketerId: filters.marketerId || undefined,
+    companyKeyword: filters.companyKeyword.trim() || undefined,
+    activityName: filters.activityName.trim() || undefined,
     startDate: filters.dateRange?.[0],
     endDate: filters.dateRange?.[1]
   }
@@ -81,6 +113,8 @@ async function load(): Promise<void> {
     const result = await fetchSubmissions(buildQuery())
     list.value = result.list
     total.value = result.total
+    // 批量拉取本页用户的视力识别结果（失败不影响列表主流程）
+    void loadVisionMap(result.list.map((item) => item.recordId))
   } catch (error) {
     ElMessage.error((error as Error).message || '提交记录加载失败')
   } finally {
@@ -88,15 +122,34 @@ async function load(): Promise<void> {
   }
 }
 
+/** 加载当前页记录的视力识别状态 */
+async function loadVisionMap(recordIds: string[]): Promise<void> {
+  try {
+    visionMap.value = await fetchVisionMap(recordIds)
+  } catch {
+    visionMap.value = {}
+  }
+}
+
+/** 视力列 Popover 展示的度数格式化 */
+function formatD(value: number | null): string {
+  if (value === null) return '--'
+  return `${value > 0 ? '+' : ''}${value.toFixed(2)}`
+}
+
+/** 取某条记录的视力信息 */
+function visionOf(recordId: string): VisionInfo | undefined {
+  return visionMap.value[recordId]
+}
+
 /**
  * 从路由 query 初始化筛选条件
- * 看板「今日扫码」指标卡会带上 channel=qr 与当天日期跳转过来，
+ * 看板「今日扫码」指标卡会带上当天日期跳转过来，
  * 保证列表 total 与指标卡使用完全相同的统计口径。
  */
 function applyQueryFilters(): void {
-  const { channel, startDate, endDate, keyword, gender } = route.query
+  const { startDate, endDate, keyword, gender } = route.query
 
-  if (typeof channel === 'string' && channel) filters.channel = channel
   if (typeof keyword === 'string') filters.keyword = keyword
   if (gender === '0' || gender === '1' || gender === '2') {
     filters.gender = Number(gender) as GenderCode
@@ -108,6 +161,7 @@ function applyQueryFilters(): void {
 
 onMounted(() => {
   applyQueryFilters()
+  void loadMarketerOptions()
   load()
 })
 
@@ -121,7 +175,9 @@ function handleSearch(): void {
 function handleReset(): void {
   filters.keyword = ''
   filters.gender = ''
-  filters.channel = ''
+  filters.marketerId = ''
+  filters.companyKeyword = ''
+  filters.activityName = ''
   filters.dateRange = null
   page.value = 1
   load()
@@ -218,7 +274,7 @@ async function handleDelete(recordId: string, recordName: string): Promise<void>
       <div>
         <h2 class="page-head__title">提交记录</h2>
         <p class="page-head__desc">
-          展示项目1 H5 表单提交的用户信息，支持按姓名 / 手机号搜索、删除与导出。
+          展示 H5 表单提交的扫码用户信息，支持按姓名 / 手机号搜索、删除与导出。
         </p>
       </div>
       <div class="page-head__actions">
@@ -261,15 +317,41 @@ async function handleDelete(recordId: string, recordName: string): Promise<void>
           </el-select>
         </el-form-item>
 
-        <el-form-item label="渠道">
-          <el-select v-model="filters.channel" placeholder="全部" clearable class="filter-form__select">
+        <!-- 营销人员筛选仅管理员可见：营销人员只能看到自己的数据，服务端已强制 -->
+        <el-form-item v-if="showMarketerFilter" label="营销人员">
+          <el-select
+            v-model="filters.marketerId"
+            placeholder="全部"
+            clearable
+            class="filter-form__select"
+          >
             <el-option
-              v-for="item in CHANNEL_OPTIONS"
-              :key="item.value"
-              :label="item.label"
-              :value="item.value"
+              v-for="item in marketerOptions"
+              :key="item.id"
+              :label="item.name"
+              :value="item.id"
             />
           </el-select>
+        </el-form-item>
+
+        <el-form-item label="合作企业">
+          <el-input
+            v-model="filters.companyKeyword"
+            placeholder="模糊搜索"
+            clearable
+            class="filter-form__input"
+            @keyup.enter="handleSearch"
+          />
+        </el-form-item>
+
+        <el-form-item label="活动名称">
+          <el-input
+            v-model="filters.activityName"
+            placeholder="模糊搜索"
+            clearable
+            class="filter-form__input"
+            @keyup.enter="handleSearch"
+          />
         </el-form-item>
 
         <el-form-item label="提交日期">
@@ -325,13 +407,79 @@ async function handleDelete(recordId: string, recordName: string): Promise<void>
         <el-table-column label="年龄" width="70">
           <template #default="{ row }">{{ row.age ?? '-' }}</template>
         </el-table-column>
+        <el-table-column label="视力" width="80" align="center">
+          <template #default="{ row }">
+            <el-popover
+              v-if="visionOf(row.recordId)"
+              placement="top"
+              :width="330"
+              trigger="click"
+            >
+              <template #reference>
+                <el-button link type="success" size="small">已测</el-button>
+              </template>
+              <div class="vision-detail">
+                <div class="vision-detail__title">验光识别结果</div>
+                <div
+                  v-if="visionOf(row.recordId)?.result?.date"
+                  class="vision-detail__meta"
+                >
+                  检查日期：{{ visionOf(row.recordId)?.result?.date }}
+                  {{ visionOf(row.recordId)?.result?.time }}
+                </div>
+                <div
+                  v-if="visionOf(row.recordId)?.result?.pd"
+                  class="vision-detail__meta"
+                >
+                  瞳距 PD：{{ visionOf(row.recordId)?.result?.pd }} mm
+                </div>
+                <table class="vision-table">
+                  <thead>
+                    <tr><th>眼别</th><th>球镜 S</th><th>柱镜 C</th><th>轴位 A</th><th>SE</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>右眼</td>
+                      <td>{{ formatD(visionOf(row.recordId)?.result?.right?.s ?? null) }}</td>
+                      <td>{{ formatD(visionOf(row.recordId)?.result?.right?.c ?? null) }}</td>
+                      <td>{{ visionOf(row.recordId)?.result?.right?.a ?? '--' }}°</td>
+                      <td>{{ formatD(visionOf(row.recordId)?.result?.right?.se ?? null) }}</td>
+                    </tr>
+                    <tr>
+                      <td>左眼</td>
+                      <td>{{ formatD(visionOf(row.recordId)?.result?.left?.s ?? null) }}</td>
+                      <td>{{ formatD(visionOf(row.recordId)?.result?.left?.c ?? null) }}</td>
+                      <td>{{ visionOf(row.recordId)?.result?.left?.a ?? '--' }}°</td>
+                      <td>{{ formatD(visionOf(row.recordId)?.result?.left?.se ?? null) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <div class="vision-detail__meta vision-detail__more">
+                  角膜曲率(右)：{{ formatD(visionOf(row.recordId)?.result?.right?.keratometry?.s ?? null) }} /
+                  {{ formatD(visionOf(row.recordId)?.result?.right?.keratometry?.c ?? null) }}
+                </div>
+                <div class="vision-detail__meta">
+                  瞳孔直径(右/左)：{{ visionOf(row.recordId)?.result?.right?.pupilSize ?? '--' }} /
+                  {{ visionOf(row.recordId)?.result?.left?.pupilSize ?? '--' }} mm
+                </div>
+                <div v-if="visionOf(row.recordId)?.result?.device" class="vision-detail__meta">
+                  设备：{{ visionOf(row.recordId)?.result?.device }}
+                </div>
+                <div class="vision-detail__meta vision-detail__warning">
+                  识别结果仅供参考，请以正式验光单为准
+                </div>
+              </div>
+            </el-popover>
+            <span v-else class="text-muted">--</span>
+          </template>
+        </el-table-column>
         <el-table-column label="活动" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">{{ row.activityName || '-' }}</template>
         </el-table-column>
         <el-table-column label="营销人员" width="100" show-overflow-tooltip>
           <template #default="{ row }">{{ row.marketerName || '-' }}</template>
         </el-table-column>
-        <el-table-column label="宣发企业" min-width="140" show-overflow-tooltip>
+        <el-table-column label="合作企业" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">{{ row.enterpriseName || '-' }}</template>
         </el-table-column>
         <el-table-column label="提交时间" width="170">
@@ -396,6 +544,10 @@ async function handleDelete(recordId: string, recordName: string): Promise<void>
   width: 130px;
 }
 
+.filter-form__input {
+  width: 170px;
+}
+
 .filter-form__date {
   width: 250px;
 }
@@ -406,8 +558,51 @@ async function handleDelete(recordId: string, recordName: string): Promise<void>
   margin-top: 16px;
 }
 
+/* ---- 视力列 Popover ---- */
+.vision-detail {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.vision-detail__title {
+  font-weight: 600;
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+.vision-detail__meta {
+  color: var(--el-text-color-regular);
+  font-size: 12px;
+}
+.vision-detail__more {
+  margin-top: 8px;
+}
+.vision-detail__warning {
+  margin-top: 8px;
+  color: var(--el-color-warning);
+  font-size: 11px;
+}
+.vision-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.vision-table th,
+.vision-table td {
+  border: 1px solid var(--el-border-color-lighter);
+  padding: 5px 6px;
+  text-align: center;
+}
+.vision-table th {
+  background: var(--el-fill-color-light);
+  font-weight: 500;
+}
+.text-muted {
+  color: var(--el-text-color-placeholder);
+}
+
 @media (max-width: 900px) {
   .filter-form__keyword,
+  .filter-form__input,
   .filter-form__date {
     width: 100%;
   }

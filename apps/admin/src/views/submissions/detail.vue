@@ -10,7 +10,7 @@ import { formatChannel, formatDateTime, formatGender } from '@/utils/format'
  * 提交记录详情
  * 三个卡片分区展示：
  *   1. 用户信息       — 姓名、手机号、性别、年龄、类型（孩子/成人）、家长关联
- *   2. 来源归属       — 活动名称、宣发企业、营销人员、活动 ID、营销人员 ID
+ *   2. 来源归属       — 活动名称、合作企业、营销人员、活动 ID、营销人员 ID
  *   3. 来源与提交信息 — 渠道、场景值、幂等键、记录 ID、提交时间、IP、UA、合规
  *                      以及软删除状态
  */
@@ -130,14 +130,14 @@ function goBack(): void {
         <section class="panel">
           <header class="panel__header">
             <h2 class="panel__title">来源归属</h2>
-            <span class="panel__hint">该记录关联的营销活动、宣发企业与营销人员</span>
+            <span class="panel__hint">该记录关联的营销活动、合作企业与营销人员</span>
           </header>
 
           <el-descriptions :column="3" border>
             <el-descriptions-item label="活动名称">
               {{ record.activityName || '未关联活动' }}
             </el-descriptions-item>
-            <el-descriptions-item label="宣发企业">
+            <el-descriptions-item label="合作企业">
               {{ record.enterpriseName || '-' }}
             </el-descriptions-item>
             <el-descriptions-item label="营销人员">

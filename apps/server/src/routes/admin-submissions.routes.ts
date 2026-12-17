@@ -21,6 +21,8 @@ import { emptyToUndefined, parseInput } from '../utils/validation'
  *   GET    /admin/submissions/:recordId  记录详情（所有登录用户均可）
  *   DELETE /admin/submissions/:recordId  删除单条记录（仅管理员，软删除）
  * 注意：/export 必须注册在 /:recordId 之前，否则会被当成记录编号。
+ *
+ * 数据隔离：营销人员只能看到自己名下的提交记录，由服务端强制（见 scope 工具）。
  */
 const router = Router()
 
@@ -47,11 +49,7 @@ const filterSchema = z.object({
       .refine((value) => value === 0 || value === 1 || value === 2, '只能为 0/1/2')
       .optional()
   ),
-  channel: z.preprocess(
-    emptyToUndefined,
-    z.string({ invalid_type_error: '必须为字符串' }).max(32, '最多 32 个字符').optional()
-  ),
-  // 新增：按营销活动 ID 筛选（后台传数字，Schema 里转成 string 统一）
+  // 按营销活动 ID 筛选（后台传数字，Schema 里转成 string 统一）
   activityId: z.preprocess(
     emptyToUndefined,
     z
@@ -61,6 +59,27 @@ const filterSchema = z.object({
       ])
       .transform((v) => String(v))
       .optional()
+  ),
+  // 按营销人员 ID 筛选（仅管理员有效；营销人员由服务端强制为自己）
+  marketerId: z.preprocess(
+    emptyToUndefined,
+    z
+      .union([
+        z.coerce.number({ invalid_type_error: '必须为数字' }).int('必须为整数'),
+        z.string({ invalid_type_error: '必须为字符串' }).regex(/^\d+$/, '营销人员 ID 格式不正确')
+      ])
+      .transform((v) => String(v))
+      .optional()
+  ),
+  // 按合作企业名称模糊筛选
+  companyKeyword: z.preprocess(
+    emptyToUndefined,
+    z.string({ invalid_type_error: '必须为字符串' }).max(200, '最多 200 个字符').optional()
+  ),
+  // 按活动名称模糊筛选
+  activityName: z.preprocess(
+    emptyToUndefined,
+    z.string({ invalid_type_error: '必须为字符串' }).max(100, '最多 100 个字符').optional()
   ),
   startDate: dateString.optional(),
   endDate: dateString.optional()
@@ -127,7 +146,7 @@ router.get(
   requireAuth,
   asyncHandler(async (req, res) => {
     const query = parseInput(listQuerySchema, req.query)
-    const result = await listSubmissions(query, query.page, query.pageSize)
+    const result = await listSubmissions(query, query.page, query.pageSize, req.admin)
     sendSuccess(res, result)
   })
 )

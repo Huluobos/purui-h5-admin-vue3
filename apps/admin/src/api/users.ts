@@ -12,7 +12,7 @@ import { mockApi } from './mock'
  * - DELETE /admin/users/:id                删除用户（仅管理员）
  * - POST   /admin/users/:id/password       修改密码
  *     · 管理员 → 免原密码，可改任何人
- *     · 普通用户 → 只能改自己，必须传 oldPassword
+ *     · 营销人员 → 只能改自己，必须传 oldPassword
  */
 
 /** 用户列表 */

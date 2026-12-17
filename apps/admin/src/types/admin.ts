@@ -6,7 +6,7 @@
  * role 仅作为展示标签，实际管理员权限统一通过 username === 'admin' 判断。
  */
 
-/** 后台角色：admin=管理员 / user=普通用户 */
+/** 后台角色：admin=管理员（系统管理员）/ user=营销人员 */
 export type AdminRole = 'admin' | 'user'
 
 /** 后台登录用户信息 */

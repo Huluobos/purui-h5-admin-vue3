@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import QRCode from 'qrcode'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -10,17 +10,22 @@ import { useAuthStore } from '@/stores/auth'
 import type { ActivityDetail, ActivityListItem } from '@/types/marketing'
 import type { UserListItem } from '@/types/user'
 import { buildActivityQrContent } from '@/utils/marketing'
-import { formatDateTime } from '@/utils/format'
+import { formatDateTime, toDateKey } from '@/utils/format'
 
 /**
  * 营销活动列表
- * - 顶部筛选：活动名称、营销人员、宣发企业、创建时间区间；
- * - 列表去掉组件配置列，操作列加「删除」（仅管理员可见）；
+ * - 顶部筛选：活动名称、营销人员（仅管理员）、合作企业、创建时间区间；
+ * - 「营销人员」筛选仅管理员可见：营销人员只能看到并管理自己创建的活动，
+ *   可见范围由服务端强制（见后端 utils/scope.ts）；
+ * - 列表展示合作企业与活动人数预估，操作列加「删除」（仅管理员可见）；
  * - 「查看二维码」弹窗支持下载、复制。
  */
 
 const router = useRouter()
 const authStore = useAuthStore()
+
+/** 是否为管理员：决定「营销人员」筛选条件是否展示 */
+const showMarketerFilter = computed(() => authStore.isAdmin)
 
 // ---------- 筛选条件 ----------
 interface FilterState {
@@ -29,23 +34,35 @@ interface FilterState {
   companyKeyword: string
   dateRange: [string, string] | null
 }
+
+/**
+ * 创建时间区间的默认值：当天（00:00:00 ~ 23:59:59）
+ * 后端按 startDate 的 00:00:00 与 endDate 的 23:59:59 做边界比较，
+ * 这里传当天日期即等价于「当天 00:00:00 到 23:59:59」。
+ */
+function todayRange(): [string, string] {
+  const today = toDateKey(new Date())
+  return [today, today]
+}
+
 const filters = reactive<FilterState>({
   nameKeyword: '',
   userId: '',
   companyKeyword: '',
-  dateRange: null
+  dateRange: todayRange()
 })
 
 const list = ref<ActivityListItem[]>([])
 const loading = ref(false)
 const deletingId = ref('')
 
-/** 营销人员下拉选项（登录时拉一次） */
-const userOptions = ref<UserListItem[]>([])
+/** 营销人员下拉选项（仅管理员需要，登录时拉一次） */
+const marketerOptions = ref<UserListItem[]>([])
 
-async function loadUserOptions(): Promise<void> {
+async function loadMarketerOptions(): Promise<void> {
+  if (!showMarketerFilter.value) return
   try {
-    userOptions.value = await fetchUsers()
+    marketerOptions.value = await fetchUsers()
   } catch {
     // 下拉为空不阻塞列表加载
   }
@@ -74,7 +91,7 @@ async function load(): Promise<void> {
 }
 
 onMounted(() => {
-  loadUserOptions()
+  void loadMarketerOptions()
   load()
 })
 
@@ -86,7 +103,8 @@ function handleReset(): void {
   filters.nameKeyword = ''
   filters.userId = ''
   filters.companyKeyword = ''
-  filters.dateRange = null
+  // 重置后回到默认的「当天」区间
+  filters.dateRange = todayRange()
   load()
 }
 
@@ -201,7 +219,8 @@ function downloadQrImage(): void {
           />
         </el-form-item>
 
-        <el-form-item label="营销人员">
+        <!-- 营销人员筛选仅管理员可见：营销人员的可见范围由服务端强制 -->
+        <el-form-item v-if="showMarketerFilter" label="营销人员">
           <el-select
             v-model="filters.userId"
             placeholder="全部"
@@ -209,7 +228,7 @@ function downloadQrImage(): void {
             class="filter-form__select"
           >
             <el-option
-              v-for="u in userOptions"
+              v-for="u in marketerOptions"
               :key="u.id"
               :label="u.name"
               :value="u.id"
@@ -217,7 +236,7 @@ function downloadQrImage(): void {
           </el-select>
         </el-form-item>
 
-        <el-form-item label="宣发企业">
+        <el-form-item label="合作企业">
           <el-input
             v-model="filters.companyKeyword"
             placeholder="模糊搜索"
@@ -252,7 +271,10 @@ function downloadQrImage(): void {
         <el-table-column prop="id" label="活动 ID" width="90" />
         <el-table-column prop="name" label="活动名称" min-width="180" show-overflow-tooltip />
         <el-table-column prop="userName" label="营销人员" width="120" show-overflow-tooltip />
-        <el-table-column prop="companyName" label="宣发企业" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="companyName" label="合作企业" min-width="160" show-overflow-tooltip />
+        <el-table-column label="人数预估" width="100" align="center">
+          <template #default="{ row }">{{ row.expectedAudience ?? '--' }}</template>
+        </el-table-column>
         <el-table-column label="创建时间" width="170">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>

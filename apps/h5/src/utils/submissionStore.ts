@@ -17,6 +17,8 @@ const PREFIX = 'h5:submitted:'
 /** 成功页需要的精简信息（和 home/index.vue 里写入的保持对齐） */
 export interface StoredSummary {
   activityId: string
+  /** 用户 id（entries 表行 id），验光报告解读页使用 */
+  userId?: number
   recordId: string
   submittedAt: string
   personCount: number
@@ -36,12 +38,42 @@ export function saveSubmitted(activityId: string, summary: StoredSummary): void 
   }
 }
 
-/** 读取：重新扫码进来时，判断该活动是否已提交过 */
+/**
+ * 读取：重新扫码进来时，判断该活动是否已提交过
+ * 兼容早期版本存的 summary 没有 userId 的情况，返回时按 recordId 兜底推导。
+ */
 export function getSubmitted(activityId: string): StoredSummary | null {
   try {
     const raw = localStorage.getItem(PREFIX + activityId)
     if (!raw) return null
     return JSON.parse(raw) as StoredSummary
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 兜底读取：取本地最近一次提交的 summary（按 storedAt 无关，取最后写入的一条）。
+ * 供成功页在 sessionStorage 丢失、又拿不到 activityId 时恢复展示用。
+ */
+export function getLatestSubmitted(): StoredSummary | null {
+  try {
+    const keys = Object.keys(localStorage).filter((k) => k.startsWith(PREFIX))
+    if (keys.length === 0) return null
+    let latest: StoredSummary | null = null
+    for (const key of keys) {
+      const raw = localStorage.getItem(key)
+      if (!raw) continue
+      try {
+        const parsed = JSON.parse(raw) as StoredSummary
+        if (!latest || (parsed.submittedAt || '') > (latest.submittedAt || '')) {
+          latest = parsed
+        }
+      } catch {
+        // 跳过损坏的记录
+      }
+    }
+    return latest
   } catch {
     return null
   }

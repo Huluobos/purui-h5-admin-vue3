@@ -14,7 +14,7 @@ declare global {
         id: string
         username: string
         name: string
-        /** admin 账号为管理员，其余为普通用户 */
+        /** admin 账号为管理员（系统管理员），其余为营销人员 */
         role: UserRole
       }
       /** 当前请求使用的会话令牌哈希（退出登录时用于吊销会话） */

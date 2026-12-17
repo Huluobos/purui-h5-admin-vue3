@@ -20,6 +20,14 @@ export const appConfig = {
   trendDays: 14
 } as const
 
+/**
+ * 宣发 Logo 默认值
+ * 与 H5 端 apps/h5/src/config/index.ts 的 appConfig.logo 保持一致，
+ * H5 渲染时优先用活动专属 logo，为空则回退到这个默认值。
+ * 后台创建活动时把它作为 logo 输入框的默认值，减少每次手工填写。
+ */
+export const DEFAULT_LOGO_URL = 'https://cdn.shoppingm.cn/live//pr/logo/ccprykyy-logo.webp'
+
 /** localStorage 键名统一管理，避免散落各处导致清理不干净 */
 export const STORAGE_KEYS = {
   token: 'p2:token',
@@ -37,6 +45,8 @@ export const GENDER_OPTIONS = [
  * 来源渠道字典
  * qr（扫码）、menu（公众号菜单）为项目1约定的值，其余值做兜底展示，
  * 后端新增渠道时只需在此补充中文名即可。
+ *
+ * 说明：渠道筛选已从提交记录列表下线，本字典仅用于记录详情与 CSV 导出展示。
  */
 export const CHANNEL_LABELS: Record<string, string> = {
   qr: '扫码',
@@ -45,15 +55,6 @@ export const CHANNEL_LABELS: Record<string, string> = {
   sms: '短信链接',
   other: '其他'
 }
-
-/** 渠道筛选项 */
-export const CHANNEL_OPTIONS = [
-  { label: '扫码', value: 'qr' },
-  { label: '公众号菜单', value: 'menu' },
-  { label: '链接分享', value: 'link' },
-  { label: '短信链接', value: 'sms' },
-  { label: '其他', value: 'other' }
-] as const
 
 // ===========================================================================
 // 组件字典（营销活动表单配置用）
