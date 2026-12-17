@@ -464,7 +464,7 @@ async function handleCommand(command: string): Promise<void> {
 /* ---------- 内容区 ---------- */
 .admin-main {
   background-color: var(--app-bg);
-  padding: 0;
+  padding: 20px;
   overflow: auto;
 }
 

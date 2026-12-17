@@ -73,7 +73,7 @@ type EntryRow = {
   parent_record_id: string | null
   marketing_activity_id: number | null
   marketing_user_id: number | null
-  // 联表字段：活动名称、宣发企业、营销人员名称
+  // 联表字段：活动名称、宣发企业、营销人员名称（均来自 marketing_activities / users）
   activity_name: string | null
   company_name: string | null
   marketer_name: string | null
@@ -83,7 +83,7 @@ type EntryRow = {
  * 含 3 个 LEFT JOIN：
  *   - p   →  parent entries（家长 record_id）
  *   - act →  marketing_activities（活动名称、宣发企业）
- *   - m   →  marketing_users（营销人员名称）
+ *   - m   →  users（营销人员姓名，marketing_user_id 指向 users.id）
  */
 const ENTRY_COLUMNS = `
   e.id, e.record_id, e.name, e.mobile, e.gender, e.age, e.channel, e.scene,
@@ -100,7 +100,7 @@ const ENTRY_FROM = `
   entries e
   LEFT JOIN entries p ON p.id = e.parent_entry_id
   LEFT JOIN marketing_activities act ON act.id = e.marketing_activity_id AND act.deleted_at IS NULL
-  LEFT JOIN marketing_users m ON m.id = e.marketing_user_id AND m.deleted_at IS NULL
+  LEFT JOIN users m ON m.id = e.marketing_user_id AND m.is_active = TRUE AND m.deleted_at IS NULL
 `
 
 /** 数据库行 → 接口返回结构（驼峰） */
@@ -118,9 +118,11 @@ function mapEntry(row: EntryRow): SubmissionRecord {
     agreePolicy: row.agree_policy,
     ...(row.source_ip ? { sourceIp: row.source_ip } : {}),
     ...(row.user_agent ? { userAgent: row.user_agent } : {}),
-    submittedAt: row.submitted_at.toISOString(),
-    createdAt: row.created_at.toISOString(),
-    updatedAt: row.updated_at.toISOString(),
+    submittedAt: row.submitted_at?.toISOString(),
+    // created_at / updated_at / deleted_at：部分 RETURNING 子句不返回这些字段（如 insertEntry / insertEntriesBatch），
+    // 用可选链避免 undefined.toISOString 报 TypeError；列表查询走的 ENTRY_COLUMNS 会显式 SELECT 这三列。
+    ...(row.created_at ? { createdAt: row.created_at.toISOString() } : {}),
+    ...(row.updated_at ? { updatedAt: row.updated_at.toISOString() } : {}),
     ...(row.deleted_at ? { deletedAt: row.deleted_at.toISOString() } : {}),
     ...(row.deleted_by ? { deletedBy: row.deleted_by } : {}),
     ...(row.is_child ? { isChild: true } : {}),
