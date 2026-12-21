@@ -46,10 +46,11 @@ export async function fetchRecognitionHistory(userId: number): Promise<OcrResult
 
 /**
  * 把用户选择的图片压缩到指定最长边以内并转成 base64（不含前缀）。
- * 验光单小票字小、行距密，最长边保留 2000px、JPEG 质量 0.85，
- * 兼顾识别率与服务端 4MB 体积限制（压缩后通常 300-900KB）。
+ * 验光单小票字小、行距密，且实物照片里小票只占画面一部分，
+ * 因此最长边提到 2400px、JPEG 质量 0.9，给百度 OCR 留足细节；
+ * 实测压缩后通常 500KB-1.5MB，仍在服务端 4MB 限制内。
  */
-export function compressImageToBase64(file: File, maxEdge = 2000, quality = 0.85): Promise<string> {
+export function compressImageToBase64(file: File, maxEdge = 2400, quality = 0.9): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onerror = () => reject(new Error('图片读取失败'))

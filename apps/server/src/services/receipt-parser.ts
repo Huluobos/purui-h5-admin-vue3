@@ -202,8 +202,9 @@ function parseEye(lines: OcrLine[], startIdx: number, endIdx: number): EyeResult
     }
 
     // 新版式 S.E. 行："S.E. - 5.75"（不带尖括号）
-    if (/\bS\.?\s*E\.?\b/i.test(t) && !/^L\.?\s*DATA/i.test(t)) {
-      const se = firstNumber(t.replace(/\bS\.?\s*E\.?\b/i, ''))
+    // 注意原文是 "S.E."，末尾的 "." 后接空格，不能用 \b 收尾，否则永远匹配不到
+    if (/\bS\.?\s*E\.?/i.test(t) && !/^L\.?\s*DATA/i.test(t)) {
+      const se = firstNumber(t.replace(/\bS\.?\s*E\.?/i, ''))
       if (se !== null) eye.se = se
       continue
     }
@@ -288,13 +289,34 @@ export function parseReceipt(ocr: OcrResult): ParseOutcome {
     confidence: 1
   }
 
-  // 置信度：只统计“关键数值词条”（含数字且长度≥2），忽略 S/C/A/<R> 等单字母表头/标记，
-  // 否则一个模糊的字母表头会把整单置信度拖垮导致误判重拍。
-  const keyProbs = ocr.words
-    .filter((w) => /\d/.test(w.words) && w.words.replace(/\D/g, '').length >= 1)
-    .map((w) => w.probability)
-    .filter((p): p is number => typeof p === 'number')
-  result.confidence = keyProbs.length ? Math.min(...keyProbs) : 1
+  // 置信度只统计“关键数值词条”：屈光度数值行、PD、日期、流水号、序列号。
+  // 忽略 KRT/TONO 区数值、S/C/A 表头和手写签名，避免无关区域的模糊词条把整单拖垮。
+  const isKeyWord = (word: OcrWord): boolean => {
+    const t = normalize(word.words)
+    return (
+      /[+-]\s*\d+\.\d{1,2}\s+[+-]\s*\d+\.\d{1,2}/.test(t) ||
+      /\bPD\b/i.test(t) ||
+      /\bNO\s*\.?\s*\d/i.test(t) ||
+      /\bSN\s*[:=]?\s*[A-Za-z0-9]{4,}/i.test(t) ||
+      /\d{4}[-_/]\d{1,2}[-_/]\d{1,2}/.test(t)
+    )
+  }
+  const pickProbs = (words: OcrWord[]): number[] =>
+    words
+      .map((w) => w.probability)
+      .filter((p): p is number => typeof p === 'number')
+
+  let keyProbs = pickProbs(ocr.words.filter(isKeyWord))
+  if (keyProbs.length === 0) {
+    // 极端情况：OCR 把字段拆成单字符词条，退化为“所有含数字的词条”
+    keyProbs = pickProbs(ocr.words.filter((w) => /\d/.test(w.words)))
+  }
+  if (keyProbs.length > 0) {
+    // 取 10% 分位数而非绝对最小值：单个模糊词条不应直接判定整单需重拍
+    const sorted = [...keyProbs].sort((a, b) => a - b)
+    const index = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.1))
+    result.confidence = sorted[index]
+  }
 
   // 定位 <R> / <L> / PD / 日期 / 设备 / 流水号 / 序列号
   let rightIdx = -1
