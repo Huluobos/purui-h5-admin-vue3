@@ -7,6 +7,7 @@ import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-rou
  *            调接口拿营销活动配置与表单组件，动态渲染表单。
  * - `/activity/:activityId`：路径版入口，与 query 等价。
  * - `/success`：提交成功页（表单页提交后 / 再次扫码检测已提交时跳转）。
+ * - `/data`：活动数据码页面（合作企业扫码查看本场活动获客数据，query 带 activityId）。
  * - 路由全部懒加载，首屏只加载当前页。
  */
 const routes: RouteRecordRaw[] = [
@@ -33,6 +34,12 @@ const routes: RouteRecordRaw[] = [
     name: 'recognition',
     component: () => import('@/views/recognition/index.vue'),
     meta: { title: '验光报告解读' }
+  },
+  {
+    path: '/data',
+    name: 'activityData',
+    component: () => import('@/views/data/index.vue'),
+    meta: { title: '活动数据' }
   },
   {
     path: '/:pathMatch(.*)*',

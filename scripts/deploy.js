@@ -440,17 +440,17 @@ async function transfer(target, opts) {
 
   if (target === 'all' || target === 'server') {
     info(`rsync server 源码 → ${REMOTE.serverDir}`);
-    // 按手册 4.1 节：排除 node_modules / dist / .env / .npmrc（服务器 pnpm 配置）
-    const r = await rsync(
-      `${LOCAL.serverApp}/`,
-      REMOTE.serverDir,
-      ['node_modules', 'dist', '.env', '.npmrc', '._*', '.DS_Store'],
-      opts,
-    );
-    if (r.code !== 0) throw new Error(`Server rsync 失败：${r.stderr.trim()}`);
-    ok('Server 源码传输完成（未覆盖 .env / dist / node_modules）');
+      // 按手册 4.1 节：排除 node_modules / dist / .env / .npmrc（服务器 pnpm 配置）
+      const r = await rsync(
+        `${LOCAL.serverApp}/`,
+        REMOTE.serverDir,
+        ['node_modules', 'dist', '.env', '.npmrc', '._*', '.DS_Store'],
+        opts,
+      );
+      if (r.code !== 0) throw new Error(`Server rsync 失败：${r.stderr.trim()}`);
+      ok('Server 源码传输完成（未覆盖 .env / dist / node_modules）');
+    }
   }
-}
 
 // =============================================================================
 // 6. 服务器端：install + build + migrate + service

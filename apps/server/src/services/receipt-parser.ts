@@ -1,23 +1,35 @@
 import type { OcrResult, OcrWord } from './ocr.service'
 
 /**
- * NIDEK ARK-1 电脑验光单解析器
+ * 电脑验光单解析器
  *
- * 版式（见资源/机打票.webp）：
- *   <R>     S      C      A
- *       + 1.75 - 0.00   0   8      ← 三行测量
- *       + 2.00 - 0.25  67   8
- *       + 2.00 - 0.50  73   9
- *       <+ 2.00 - 0.25 73>         ← 代表值（中位）
- *       <+ 1.75 SE>                 ← 等效球镜
- *   L.DATA
- *       + 1.75 - 0.25 134          ← 角膜曲率
- *   PS  6.0                         ← 瞳孔直径
- *   <L> ... 同上
- *   PD 61                           ← 瞳距
+ * 兼容两版式：
+ * 1) NIDEK ARK-1（资源）
+ *      <R>     S      C      A
+ *          + 1.75 - 0.00   0 8
+ *          <+ 2.00 - 0.25 73>   ← 代表值（中位）
+ *          <+ 1.75 SE>
+ *      L.DATA ...
+ *      PD 61
+ * 2) 本次最终使用版式（资源/验光机小票/…crop.png）
+ *      NAME
+ *      2026_12_18   AM 10:01
+ *      NO.0254
+ *      SN:4796961
+ *      REF.DATA
+ *      VD: 12.00        CYL: (-)
+ *      <R>   S     C     A
+ *          - 5.50 - 0.50 55
+ *          - 5.50 - 0.50 54
+ *          - 5.50 - 0.50 54
+ *          - 5.50 - 0.50 54   ← 最后一行加粗，机器最终值
+ *          S.E. - 5.75
+ *      <L> ...
+ *      PD: 60.0
+ *      KRT.DATA ...
  *
- * 策略：先用 y 坐标把词条聚成"行"，再对每行文本用正则提取数值。
- * 相比纯 x 列对齐，对轻微倾斜/拍摄角度更稳；x 坐标仅在同行数值歧义时兜底。
+ * 策略：先用 y 坐标把词条聚成“行”，再对每行文本用正则提取数值。
+ * 代表值（<...>）优先级最高；无代表值时取最后一行测量值（新版式的加粗行）。
  */
 
 /** 一眼的识别结果 */
@@ -36,6 +48,11 @@ export interface EyeResult {
   keratometry: { s: number | null; c: number | null; a: number | null } | null
   /** 瞳孔直径 PS（mm） */
   pupilSize: number | null
+  /**
+   * 联合度数（仅近视时）：近视度数 + 散光度数，单位“度”（D × 100，取整）。
+   * 例：S=-5.50 / C=-1.00 → 550 + 100 = 650。远视或无法判定近视时为 null。
+   */
+  combinedDegree: number | null
 }
 
 /** 验光单结构化结果 */
@@ -44,6 +61,10 @@ export interface ReceiptResult {
   date: string | null
   time: string | null
   vd: string | null
+  /** 机器检查流水号（NO.0254） */
+  receiptNo: string | null
+  /** 验光仪序列号（SN:4796961） */
+  deviceSerial: string | null
   right: EyeResult
   left: EyeResult
   /** 瞳距 PD（mm） */
@@ -104,6 +125,7 @@ function normalize(text: string): string {
     .replace(/[＋]/g, '+')
     .replace(/[－—–]/g, '-')
     .replace(/[（）]/g, (m) => (m === '（' ? '(' : ')'))
+    .replace(/：/g, ':')
     .replace(/\s+/g, ' ')
     .trim()
 }
@@ -117,12 +139,12 @@ function firstNumber(text: string): number | null {
 }
 
 /**
- * 解析一行屈光度数值：匹配 "+ 1.75 - 0.00 0 8" / "<+ 2.00 - 0.25 73>"
- * 返回 s / c / a；轴位是 0-180 的整数，行尾的 8/9 是置信度标记，会被忽略。
+ * 解析一行屈光度数值：匹配
+ *   "+ 1.75 - 0.00 0 8" / "<+ 2.00 - 0.25 73>" / "- 5.50 - 0.50 54"
+ * 返回 s / c / a；轴位是 0-180 的整数，行尾的置信度数字会被忽略。
  */
 function parsePowerLine(text: string): { s: number; c: number; a: number } | null {
   const t = normalize(text)
-  // S 与 C 必带符号与两位小数；A 是 0-180 整数；行尾可有 1 位置信度数字
   const m = t.match(/([+-])\s*(\d+\.\d{1,2})\s+([+-])\s*(\d+\.\d{1,2})\s+(\d{1,3})(?:\s+\d)?/)
   if (!m) return null
   const s = Number(`${m[1]}${m[2]}`)
@@ -141,7 +163,8 @@ function emptyEye(): EyeResult {
     se: null,
     measurements: [],
     keratometry: null,
-    pupilSize: null
+    pupilSize: null,
+    combinedDegree: null
   }
 }
 
@@ -154,16 +177,16 @@ function emptyEye(): EyeResult {
 function parseEye(lines: OcrLine[], startIdx: number, endIdx: number): EyeResult {
   const eye = emptyEye()
   const segment = lines.slice(startIdx + 1, endIdx)
-  /** 代表值（<+ ...> 行）：仪器给出的中位结果，优先级最高 */
+  /** 代表值（<+ ...> 行）：旧版式仪器给出的中位结果，优先级最高 */
   let representative: { s: number; c: number; a: number } | null = null
 
   for (const line of segment) {
     const t = normalize(line.text)
 
-    // 代表值行：<+ 2.00 - 0.25 73> —— 仪器中位结果，最终取值优先用它
+    // 代表值行：<+ 2.00 - 0.25 73> —— 旧版式仪器中位结果
     if (/^<\s*[+-]/.test(t)) {
       // SE 行：<+ 1.75 SE>
-      if (/\bSE\b/i.test(t)) {
+      if (/\bS\.?\s*E\.?/i.test(t)) {
         const se = firstNumber(t)
         if (se !== null) eye.se = se
         continue
@@ -178,7 +201,14 @@ function parseEye(lines: OcrLine[], startIdx: number, endIdx: number): EyeResult
       continue
     }
 
-    // L.DATA 之后的第一个数值行是角膜曲率
+    // 新版式 S.E. 行："S.E. - 5.75"（不带尖括号）
+    if (/\bS\.?\s*E\.?\b/i.test(t) && !/^L\.?\s*DATA/i.test(t)) {
+      const se = firstNumber(t.replace(/\bS\.?\s*E\.?\b/i, ''))
+      if (se !== null) eye.se = se
+      continue
+    }
+
+    // L.DATA 之后的第一个数值行是角膜曲率（旧版式）
     if (/^L\.?\s*DATA/i.test(t)) {
       const idx = segment.indexOf(line)
       for (let j = idx + 1; j < segment.length; j++) {
@@ -207,15 +237,36 @@ function parseEye(lines: OcrLine[], startIdx: number, endIdx: number): EyeResult
     }
   }
 
-  // 最终取值：优先代表值（仪器中位），否则退回第一行测量值
-  const final = representative ?? eye.measurements[0] ?? null
+  // 最终取值：旧版式优先代表值；新版式无代表值，取最后一行（机器加粗行）
+  const final = representative ?? eye.measurements[eye.measurements.length - 1] ?? null
   if (final) {
     eye.s = final.s
     eye.c = final.c
     eye.a = final.a
   }
 
+  // 联合度数：仅近视（S < 0）时 = 近视度数 + 散光度数，单位“度”
+  if (eye.s !== null && eye.s < 0) {
+    const astigmatism = eye.c === null ? 0 : Math.abs(eye.c)
+    eye.combinedDegree = Math.round((Math.abs(eye.s) + astigmatism) * 100)
+  }
+
   return eye
+}
+
+/** 解析 AM/PM 时间，转成 24 小时制 HH:mm */
+function parseTimeLine(text: string): string | null {
+  const t = normalize(text)
+  const meridiem = t.match(/\b(AM|PM)\s*(\d{1,2}):(\d{2})\b/i)
+  if (meridiem) {
+    let hour = Number(meridiem[2])
+    const minute = meridiem[3]
+    if (/^PM$/i.test(meridiem[1]) && hour < 12) hour += 12
+    if (/^AM$/i.test(meridiem[1]) && hour === 12) hour = 0
+    return `${String(hour).padStart(2, '0')}:${minute}`
+  }
+  const plain = t.match(/\b(\d{1,2}):(\d{2})\b/)
+  return plain ? `${plain[1].padStart(2, '0')}:${plain[2]}` : null
 }
 
 /**
@@ -228,6 +279,8 @@ export function parseReceipt(ocr: OcrResult): ParseOutcome {
     date: null,
     time: null,
     vd: null,
+    receiptNo: null,
+    deviceSerial: null,
     right: emptyEye(),
     left: emptyEye(),
     pd: null,
@@ -235,15 +288,15 @@ export function parseReceipt(ocr: OcrResult): ParseOutcome {
     confidence: 1
   }
 
-  // 置信度：只统计"关键数值词条"（含数字且长度≥2），忽略 S/C/A/<R> 等单字母表头/标记，
-  // 否则一个模糊的字母表头（如本票 c=0.52）会把整单置信度拖垮导致误判重拍。
+  // 置信度：只统计“关键数值词条”（含数字且长度≥2），忽略 S/C/A/<R> 等单字母表头/标记，
+  // 否则一个模糊的字母表头会把整单置信度拖垮导致误判重拍。
   const keyProbs = ocr.words
     .filter((w) => /\d/.test(w.words) && w.words.replace(/\D/g, '').length >= 1)
     .map((w) => w.probability)
     .filter((p): p is number => typeof p === 'number')
   result.confidence = keyProbs.length ? Math.min(...keyProbs) : 1
 
-  // 定位 <R> / <L> / PD / 日期 / 设备
+  // 定位 <R> / <L> / PD / 日期 / 设备 / 流水号 / 序列号
   let rightIdx = -1
   let leftIdx = -1
   for (let i = 0; i < lines.length; i++) {
@@ -252,20 +305,30 @@ export function parseReceipt(ocr: OcrResult): ParseOutcome {
     if (leftIdx < 0 && /^<\s*L\s*>/i.test(t)) leftIdx = i
 
     if (!result.pd) {
-      const pdm = t.match(/\bPD\b\s*[:=]?\s*(\d{1,3})/i)
+      // 样张里 PD 常见 60.0 / 65.5 / 68.5，必须保留小数
+      const pdm = t.match(/\bPD\b\s*[:=]?\s*(\d{1,3}(?:\.\d{1,2})?)/i)
       if (pdm) result.pd = Number(pdm[1])
     }
     if (!result.date) {
-      const dm = t.match(/(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/)
+      const dm = t.match(/(\d{4})[-_/](\d{1,2})[-_/](\d{1,2})/)
       if (dm) result.date = `${dm[1]}-${dm[2].padStart(2, '0')}-${dm[3].padStart(2, '0')}`
     }
     if (!result.time) {
-      const tm = t.match(/\b(\d{1,2}):(\d{2})\b/)
-      if (tm) result.time = `${tm[1].padStart(2, '0')}:${tm[2]}`
+      const parsedTime = parseTimeLine(t)
+      if (parsedTime) result.time = parsedTime
     }
     if (!result.vd) {
-      const vm = t.match(/VD\s*=\s*(\d+(?:\.\d+)?)\s*mm/i)
+      // 兼容 "VD = 12.00 mm" 与新版 "VD: 12.00"
+      const vm = t.match(/\bVD\b\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(mm)?/i)
       if (vm) result.vd = `${vm[1]}mm`
+    }
+    if (!result.receiptNo) {
+      const nm = t.match(/\bNO\.?\s*[:=]?\s*(\d{1,8})\b/i)
+      if (nm) result.receiptNo = nm[1]
+    }
+    if (!result.deviceSerial) {
+      const sm = t.match(/\bSN\s*[:=]?\s*([A-Za-z0-9]{4,20})\b/i)
+      if (sm) result.deviceSerial = sm[1]
     }
     if (!result.device && /NIDEK|ARK[-–]?\s*\d/i.test(t)) {
       result.device = t

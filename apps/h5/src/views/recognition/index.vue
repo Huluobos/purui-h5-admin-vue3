@@ -6,7 +6,7 @@ import {
   fetchRecognitionHistory,
   recognizeReceipt
 } from '@/api/recognition'
-import type { OcrResultRecord, ReceiptResult } from '@/types/recognition'
+import type { EyeResult, OcrResultRecord, ReceiptResult } from '@/types/recognition'
 import { getSubmitted, getLatestSubmitted } from '@/utils/submissionStore'
 import BrandHeader from '@/components/BrandHeader.vue'
 import RecognitionDetail from '@/components/RecognitionDetail.vue'
@@ -139,10 +139,12 @@ function goBack(): void {
   }
 }
 
-/** 历史摘要里的球镜简写 */
-function resultS(value: number | null): string {
-  if (value === null || value === undefined) return '--'
-  return `${value > 0 ? '+' : ''}${value.toFixed(2)}`
+/** 历史摘要：近视/远视 + 度数（D × 100） */
+function resultSummary(eye: EyeResult | null): string {
+  const s = eye?.s ?? null
+  if (s === null || s === undefined) return '--'
+  const status = s < 0 ? '近视' : s > 0 ? '远视' : '平光'
+  return `${status} ${Math.round(Math.abs(s) * 100)} 度`
 }
 </script>
 
@@ -221,7 +223,7 @@ function resultS(value: number | null): string {
                   </div>
                   <div class="history__row-bottom">
                     <span class="history__summary">
-                      R {{ resultS(item.result?.right?.s ?? null) }} / {{ resultS(item.result?.left?.s ?? null) }}
+                      右 {{ resultSummary(item.result?.right ?? null) }} / 左 {{ resultSummary(item.result?.left ?? null) }}
                     </span>
                     <van-icon :name="expandedHistoryId === item.id ? 'arrow-up' : 'arrow-down'" />
                   </div>

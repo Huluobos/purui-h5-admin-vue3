@@ -219,3 +219,52 @@ export function summarizeBatchResult(
     personCount: batchResult.length
   }
 }
+
+// ===== 活动数据码（合作企业扫码查看本场活动获客数据） =====
+
+/** 数据码获客列表中的一条记录（家长或孩子各一条） */
+export interface ActivityDataRecord {
+  name: string
+  mobile: string
+  gender: GenderCode
+  age: number | null
+  /** 是否孩子记录 */
+  isChild: boolean
+  /** 提交时间（ISO 8601） */
+  submittedAt: string
+}
+
+/** 性别分布项（label 为男 / 女 / 未知，value 为数量） */
+export interface DataDistributionItem {
+  label: string
+  value: number
+}
+
+/** 活动数据码分析结果（H5 /data 页面展示） */
+export interface ActivityDataAnalysis {
+  activityId: string
+  activityName: string
+  /** 合作企业名称 */
+  companyName: string
+  /** 合作企业 logo（对外展示，空串表示未设置） */
+  companyLogoUrl: string
+  /** 活动时间（活动创建时间，ISO 8601） */
+  activityTime: string
+  /** 活动是否配置了孩子列表组件 */
+  hasChildren: boolean
+  /** 获客总数（提交人员总数） */
+  total: number
+  /** 家长人数 */
+  parentCount: number
+  /** 孩子人数 */
+  childCount: number
+  /** 性别分布 */
+  genderDistribution: DataDistributionItem[]
+  /** 获客列表 */
+  records: ActivityDataRecord[]
+}
+
+/** 性别码 → 中文（未知兜底） */
+export function formatGenderLabel(gender: GenderCode): string {
+  return gender === 1 ? '男' : gender === 2 ? '女' : '未知'
+}

@@ -1,5 +1,7 @@
 import { API_ERROR_CODES } from '@/types/api'
 import type {
+  ActivityDataAnalysis,
+  ActivityDataRecord,
   ActivityFieldConfig,
   BatchSubmitPayload,
   BatchSubmitResult,
@@ -212,6 +214,48 @@ export async function mockSingleSubmit(payload: {
   return {
     recordId: `rec_${Date.now().toString(36)}`,
     submittedAt: new Date().toISOString()
+  }
+}
+
+/**
+ * 构造模拟的活动获客数据分析（数据码页面）
+ * 与真实接口同结构；活动不存在时抛 40402。
+ * 若 sessionStorage 里有本活动提交的记录，合并进去便于本地联调。
+ */
+export async function buildMockActivityData(activityId: string): Promise<ActivityDataAnalysis> {
+  await delay(250)
+  const preset = ACTIVITY_PRESETS[activityId]
+  if (!preset) {
+    throw new ApiError(API_ERROR_CODES.ACTIVITY_NOT_FOUND, '营销活动不存在或已关闭')
+  }
+
+  const hasChildren = preset.fields.some((f) => f.componentId === 10)
+  const records: ActivityDataRecord[] = [
+    { name: '王小明', mobile: '13800138001', gender: 1, age: 8, isChild: true, submittedAt: '2026-12-18T09:30:00.000Z' },
+    { name: '李女士', mobile: '13800138002', gender: 2, age: 36, isChild: false, submittedAt: '2026-12-18T09:29:00.000Z' },
+    { name: '张女士', mobile: '13800138003', gender: 2, age: 34, isChild: false, submittedAt: '2026-12-17T15:10:00.000Z' },
+    { name: '陈先生', mobile: '13800138004', gender: 1, age: 40, isChild: false, submittedAt: '2026-12-17T11:05:00.000Z' }
+  ]
+  const visible = hasChildren ? records : records.filter((r) => !r.isChild)
+  const parentCount = visible.filter((r) => !r.isChild).length
+  const childCount = visible.filter((r) => r.isChild).length
+
+  return {
+    activityId,
+    activityName: preset.name,
+    companyName: preset.companyName,
+    companyLogoUrl: '',
+    activityTime: '2026-12-17T08:00:00.000Z',
+    hasChildren,
+    total: visible.length,
+    parentCount,
+    childCount,
+    genderDistribution: [
+      { label: '男', value: visible.filter((r) => r.gender === 1).length },
+      { label: '女', value: visible.filter((r) => r.gender === 2).length },
+      { label: '未知', value: visible.filter((r) => r.gender === 0).length }
+    ],
+    records: visible
   }
 }
 

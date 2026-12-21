@@ -1,11 +1,18 @@
 import { appConfig } from '@/config'
 import type {
+  ActivityDataAnalysis,
   BatchSubmitPayload,
   BatchSubmitResult,
   MarketingActivity
 } from '@/types/entry'
 import { request } from './http'
-import { buildMockActivity, mockBatchSubmit, mockSingleSubmit, mockRevokeBatch } from './mock'
+import {
+  buildMockActivity,
+  buildMockActivityData,
+  mockBatchSubmit,
+  mockSingleSubmit,
+  mockRevokeBatch
+} from './mock'
 
 /**
  * H5 侧营销活动 + 批量提交接口
@@ -19,6 +26,18 @@ export async function getActivity(activityId: string): Promise<MarketingActivity
   if (appConfig.useMock) return buildMockActivity(activityId)
   return request<MarketingActivity>({
     url: `/entry/activity/${encodeURIComponent(activityId)}`,
+    method: 'GET'
+  })
+}
+
+/**
+ * 获取数据码页面的活动获客数据分析（H5 无需登录）
+ * 合作企业扫码进入 /data 页面时调用，按活动 ID 读取本场活动的获客统计与列表。
+ */
+export async function getActivityData(activityId: string): Promise<ActivityDataAnalysis> {
+  if (appConfig.useMock) return buildMockActivityData(activityId)
+  return request<ActivityDataAnalysis>({
+    url: `/entry/activity-data/${encodeURIComponent(activityId)}`,
     method: 'GET'
   })
 }

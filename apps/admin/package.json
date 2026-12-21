@@ -29,13 +29,12 @@
     "axios": "^1.22.0",
     "element-plus": "^2.14.9",
     "pinia": "^4.1.0",
-    "qrcode": "^1.5.4",
+    "qrdx": "^0.0.69",
     "vue": "^3.5.47",
     "vue-router": "^5.7.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "@types/qrcode": "^1.5.6",
     "@vitejs/plugin-vue": "^6.1.1",
     "jsdom": "^31.3.0",
     "typescript": "^5.9.3",

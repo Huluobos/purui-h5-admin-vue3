@@ -18,16 +18,37 @@
  * 示例：activityId='1' → 'https://yourdomain.com/#/?activityId=1'
  */
 export function buildActivityQrContent(activityId: string): string {
+  return `${resolveH5Base()}/#/?activityId=${encodeURIComponent(activityId.trim())}`
+}
+
+/**
+ * 生成「数据码」扫码内容：合作企业扫码查看本场活动获客数据。
+ *
+ * 与活动码指向的表单页不同，数据码指向 H5 的 /data 页面：
+ *   `{baseUrl}/#/data?activityId={id}`
+ * 示例：activityId='20' → 'https://huluobos.bond/#/data?activityId=20'
+ *
+ * H5 基础地址与活动码共用同一套配置（VITE_H5_BASE_URL > window.location.origin），
+ * 保证两个二维码的域名始终一致。
+ */
+export function buildDataQrContent(activityId: string): string {
   const trimmed = activityId.trim()
   if (!trimmed) {
     return ''
   }
+  return `${resolveH5Base()}/#/data?activityId=${encodeURIComponent(trimmed)}`
+}
+
+/**
+ * 解析 H5 基础地址（去掉末尾斜杠 + 部署基础路径）。
+ * 活动码与数据码共用，避免两处拼接规则漂移。
+ */
+function resolveH5Base(): string {
   // 基础地址优先级：VITE_H5_BASE_URL（显式配置的 H5 入口）> window.location.origin（兜底）
-  // 生产环境后台可能跑在 3000 端口，而 H5 入口在 80 端口，必须显式配置
+  // 生产环境后台可能跑在 3000 端口，而 H5 入口在 443 端口，必须显式配置
   const h5Base = import.meta.env.VITE_H5_BASE_URL as string | undefined
-  const origin = h5Base || window.location.origin
-  const base = `${origin.replace(/\/$/, '')}${getBaseUrl()}`
-  return `${base}/#/?activityId=${encodeURIComponent(trimmed)}`
+  const origin = h5Base || (typeof window !== 'undefined' ? window.location.origin : '')
+  return `${origin.replace(/\/$/, '')}${getBaseUrl()}`
 }
 
 /**

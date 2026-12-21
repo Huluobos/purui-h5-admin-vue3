@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { softDeleteBatchByScene } from '../repositories/entries.repository'
+import { getActivityData } from '../services/activity-data.service'
 import { submitBatch, submitEntry } from '../services/entry.service'
 import { getActivityDetail } from '../services/marketing.service'
 import { ApiError, ErrorCode } from '../utils/errors'
@@ -13,6 +14,7 @@ import { parseInput } from '../utils/validation'
 /**
  * H5 接口（无需登录）
  *   GET  /entry/activity/:activityId   按 activityId 获取活动信息 + 表单配置（供 H5 渲染）
+ *   GET  /entry/activity-data/:activityId  按 activityId 获取本场活动获客数据分析（数据码页面）
  *   POST /entry/submit                 单条表单提交（兼容旧 H5）
  *   POST /entry/submit-batch           批量提交（家长 + 多条孩子）
  */
@@ -69,6 +71,22 @@ router.get(
     const params = parseInput(activityIdParamSchema, req.params)
     const detail = await getActivityDetail(params.activityId)
     sendSuccess(res, detail, '获取成功')
+  })
+)
+
+// ===========================================================================
+// H5：数据码页面（合作企业扫码查看本场活动获客数据）
+// ===========================================================================
+
+/**
+ * 按 activityId 返回单场活动的获客数据分析。
+ * 数据码为公开二维码，无需登录；活动不存在或已删除返回 40402。
+ */
+router.get(
+  '/activity-data/:activityId',
+  asyncHandler(async (req, res) => {
+    const params = parseInput(activityIdParamSchema, req.params)
+    sendSuccess(res, await getActivityData(params.activityId), '获取成功')
   })
 )
 

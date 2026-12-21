@@ -304,6 +304,60 @@ export interface MarketerStats {
   activityCount: DistributionItem[]
 }
 
+// ===========================================================================
+// 活动数据码（H5 公开展示，按 activityId 读取本场活动获客数据）
+// ===========================================================================
+
+/** 数据码获客列表中的一条记录（一个家长或孩子 = 一条 entry） */
+export interface ActivityDataRecord {
+  name: string
+  mobile: string
+  gender: GenderCode
+  age: number | null
+  /** 是否孩子记录 */
+  isChild: boolean
+  /** 提交时间（ISO 8601） */
+  submittedAt: string
+}
+
+/**
+ * 活动数据码分析结果（H5 /data 页面展示）
+ *
+ * 口径：
+ *   - total = 该活动下未删除的 entries 记录数（家长 + 孩子各计 1）；
+ *   - parentCount / childCount = 按 is_child 拆分，仅当活动配置了孩子列表组件时有意义；
+ *   - genderDistribution 固定返回男 / 女 / 未知三组；
+ *   - records 按提交时间倒序。
+ *
+ * 注意：数据码是公开二维码（H5 无登录），任何持有码的人都能看到下列数据（含手机号），
+ * 后端不做登录鉴权，产品上应控制数据码的传播范围。
+ *
+ * 对外字段最小化：只返回合作企业可展示信息（合作企业 logo / 名称、活动名、活动时间）
+ * 与用户填写数据；宣发 logo（logo_url）与营销人员等内部字段一律不返回。
+ */
+export interface ActivityDataAnalysis {
+  activityId: string
+  activityName: string
+  /** 合作企业名称 */
+  companyName: string
+  /** 合作企业 logo（对外展示，空串表示未设置） */
+  companyLogoUrl: string
+  /** 活动时间（活动创建时间，ISO 8601） */
+  activityTime: string
+  /** 活动是否配置了孩子列表组件（component_id = 10） */
+  hasChildren: boolean
+  /** 获客总数（提交人员总数） */
+  total: number
+  /** 家长人数 */
+  parentCount: number
+  /** 孩子人数 */
+  childCount: number
+  /** 性别分布 */
+  genderDistribution: DistributionItem[]
+  /** 获客列表 */
+  records: ActivityDataRecord[]
+}
+
 /** 登录结果（与前端 LoginResult 一致） */
 export interface LoginResult {
   token: string

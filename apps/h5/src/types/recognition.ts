@@ -18,6 +18,11 @@ export interface EyeResult {
   keratometry: { s: number | null; c: number | null; a: number | null } | null
   /** 瞳孔直径 PS（mm） */
   pupilSize: number | null
+  /**
+   * 联合度数（仅近视时）：近视度数 + 散光度数，单位“度”。
+   * 例：S=-5.50 / C=-1.00 → 650。
+   */
+  combinedDegree: number | null
 }
 
 /** 结构化验光结果 */
@@ -26,6 +31,10 @@ export interface ReceiptResult {
   date: string | null
   time: string | null
   vd: string | null
+  /** 机器检查流水号（NO.0254） */
+  receiptNo: string | null
+  /** 验光仪序列号（SN:4796961） */
+  deviceSerial: string | null
   right: EyeResult
   left: EyeResult
   pd: number | null

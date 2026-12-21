@@ -433,6 +433,10 @@ async function handleDelete(recordId: string, recordName: string): Promise<void>
                 >
                   瞳距 PD：{{ visionOf(row.recordId)?.result?.pd }} mm
                 </div>
+                <div class="vision-detail__meta">
+                  机器流水号：{{ visionOf(row.recordId)?.result?.receiptNo || '--' }}
+                  ／验光仪序列号：{{ visionOf(row.recordId)?.result?.deviceSerial || '--' }}
+                </div>
                 <table class="vision-table">
                   <thead>
                     <tr><th>眼别</th><th>球镜 S</th><th>柱镜 C</th><th>轴位 A</th><th>SE</th></tr>
