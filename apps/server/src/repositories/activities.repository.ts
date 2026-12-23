@@ -4,9 +4,12 @@ import type {
   ActivityDetail,
   ActivityFieldConfig,
   ActivityListItem,
+  ActivityStatus,
   ComponentId,
-  CreateActivityInput
+  CreateActivityInput,
+  PageResult
 } from '../types/domain'
+import { resolveActivityStatus } from '../utils/activity-status'
 import { applyScope, type DataScope } from '../utils/scope'
 
 /**
@@ -22,7 +25,7 @@ import { applyScope, type DataScope } from '../utils/scope'
 // ===========================================================================
 
 /** 活动主表行（含 JOIN 的用户名称） */
-type ActivityRow = {
+export type ActivityRow = {
   id: number
   name: string
   user_id: number
@@ -30,10 +33,13 @@ type ActivityRow = {
   company_name: string
   company_logo_url: string
   expected_audience: number | null
+  start_time: Date | null
+  end_time: Date | null
   created_at: Date
   updated_at: Date
   deleted_at: Date | null
   user_name: string
+  user_wechat_qrcode_url: string
 }
 
 /** 组件配置副表行 */
@@ -46,15 +52,18 @@ type ActivityFieldRow = {
 }
 
 /** 主表查询列 */
-const ACTIVITY_LIST_COLUMNS =
+export const ACTIVITY_LIST_COLUMNS =
   'a.id, a.name, a.user_id, a.logo_url, a.company_name, a.company_logo_url, ' +
-  'a.expected_audience, a.created_at, a.updated_at, a.deleted_at, u.name AS user_name'
+  'a.expected_audience, a.start_time, a.end_time, a.created_at, a.updated_at, a.deleted_at, ' +
+  'u.name AS user_name, u.wechat_qrcode_url AS user_wechat_qrcode_url'
 
 // ===========================================================================
 // 映射工具（DB 行 → 接口结构）
 // ===========================================================================
 
-function mapActivityRow(row: ActivityRow): ActivityListItem {
+export function mapActivityRow(row: ActivityRow): ActivityListItem {
+  const startTime = row.start_time ? row.start_time.toISOString() : null
+  const endTime = row.end_time ? row.end_time.toISOString() : null
   return {
     id: String(row.id),
     name: row.name,
@@ -64,8 +73,26 @@ function mapActivityRow(row: ActivityRow): ActivityListItem {
     companyName: row.company_name,
     companyLogoUrl: row.company_logo_url,
     expectedAudience: row.expected_audience,
+    startTime,
+    endTime,
+    activityStatus: resolveActivityStatus(startTime, endTime),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString()
+  }
+}
+
+/** 把活动主表行映射为 ActivityDetail（含营销人员微信二维码与组件列表） */
+function mapActivityDetail(
+  row: ActivityRow,
+  fields: ActivityFieldRow[],
+  marketerName: string,
+  wechatQrcodeUrl: string
+): ActivityDetail {
+  return {
+    ...mapActivityRow(row),
+    marketerName,
+    wechatQrcodeUrl,
+    fields: fields.map(mapFieldRow)
   }
 }
 
@@ -93,11 +120,25 @@ export interface ActivityListFilter {
   startDate?: string
   /** 创建时间终点（YYYY-MM-DD） */
   endDate?: string
+  /** 活动状态筛选：ongoing 正在进行 / pending 待开始 / expired 已过期 */
+  activityStatus?: ActivityStatus
 }
 
 /** 转义 LIKE 通配符 */
 function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (matched) => `\\${matched}`)
+}
+
+/**
+ * 活动状态对应的 SQL 条件，口径与 utils/activity-status.ts 的 resolveActivityStatus 一致：
+ * - pending：开始时间未到
+ * - expired：结束时间已过
+ * - ongoing：其余情况（含时间为空的存量活动）
+ */
+export function activityStatusCondition(status: ActivityStatus): string {
+  if (status === 'pending') return 'a.start_time IS NOT NULL AND a.start_time > now()'
+  if (status === 'expired') return 'a.end_time IS NOT NULL AND a.end_time < now()'
+  return '(a.start_time IS NULL OR a.start_time <= now()) AND (a.end_time IS NULL OR a.end_time >= now())'
 }
 
 /**
@@ -132,6 +173,9 @@ export async function listActivities(
   if (filter.endDate) {
     conditions.push(`a.created_at <= ${placeholder(`${filter.endDate}T23:59:59Z`)}::timestamptz`)
   }
+  if (filter.activityStatus) {
+    conditions.push(activityStatusCondition(filter.activityStatus))
+  }
 
   // 数据可见范围：营销人员只能看到自己创建的活动
   applyScope(conditions, scope, 'a.user_id', placeholder)
@@ -150,17 +194,94 @@ export async function listActivities(
 }
 
 /**
+ * 看板分析模块：按活动状态分页查询活动列表（仅管理员使用）
+ *
+ * 排序口径：以开始时间为排序条件，离当前时间越近的越靠前——
+ *   - pending（待开始）：start_time ASC NULLS LAST，最早即将开始的在前；
+ *   - ongoing（正在进行）：start_time DESC NULLS LAST，最近刚开始的在前，
+ *     未设置开始时间的存量活动排在最后；
+ *   同时间按 id ASC 保证稳定排序。
+ *
+ * @param status   活动状态（pending / ongoing）
+ * @param page     页码（从 1 开始）
+ * @param pageSize 每页条数
+ * @param scope    数据可见范围（防御性限制；路由层已要求管理员）
+ */
+export async function listActivitiesPagedByStatus(
+  status: 'pending' | 'ongoing',
+  page: number,
+  pageSize: number,
+  scope: DataScope = {}
+): Promise<PageResult<ActivityListItem>> {
+  const conditions: string[] = ['a.deleted_at IS NULL', activityStatusCondition(status)]
+  const params: unknown[] = []
+  const placeholder = (value: unknown): string => {
+    params.push(value)
+    return `$${params.length}`
+  }
+  applyScope(conditions, scope, 'a.user_id', placeholder)
+
+  const whereSql = `WHERE ${conditions.join(' AND ')}`
+  const orderBy =
+    status === 'pending'
+      ? 'a.start_time ASC NULLS LAST, a.id ASC'
+      : 'a.start_time DESC NULLS LAST, a.id ASC'
+
+  // 分页参数只追加给列表查询，避免并行执行时污染 COUNT 查询的参数数组
+  const countParams = [...params]
+  const listParams = [...params]
+  const listPlaceholder = (value: unknown): string => {
+    listParams.push(value)
+    return `$${listParams.length}`
+  }
+
+  const [{ rows: countRows }, { rows }] = await Promise.all([
+    pool.query<{ count: number }>(
+      `SELECT count(*)::bigint AS count
+         FROM marketing_activities a
+        ${whereSql}`,
+      countParams
+    ),
+    pool.query<ActivityRow>(
+      `SELECT ${ACTIVITY_LIST_COLUMNS}
+         FROM marketing_activities a
+         JOIN users u ON u.id = a.user_id
+        ${whereSql}
+        ORDER BY ${orderBy}
+        LIMIT ${listPlaceholder(pageSize)} OFFSET ${listPlaceholder((page - 1) * pageSize)}`,
+      listParams
+    )
+  ])
+
+  return {
+    list: rows.map(mapActivityRow),
+    total: Number(countRows[0]?.count ?? 0),
+    page,
+    pageSize
+  }
+}
+
+/**
  * 软删除营销活动
  * - 把 deleted_at 置为 now()，后续 listActivities / findActivityWithFields 均会过滤掉；
  * - 同时软删 marketing_activity_fields 副表配置（保留历史）。
  * - 不存在或已删除返回 false。
  */
-export async function softDeleteActivity(activityId: number): Promise<boolean> {
+export async function softDeleteActivity(
+  activityId: number,
+  scope: DataScope = {}
+): Promise<boolean> {
+  const conditions = ['id = $1', 'deleted_at IS NULL']
+  const params: unknown[] = [activityId]
+  applyScope(conditions, scope, 'user_id', (value) => {
+    params.push(value)
+    return `$${params.length}`
+  })
   const result = await pool.query(
     `UPDATE marketing_activities
         SET deleted_at = now(), updated_at = now()
-      WHERE id = $1 AND deleted_at IS NULL`,
-    [activityId]
+      WHERE ${conditions.join(' AND ')}`,
+    params
   )
   if ((result.rowCount ?? 0) === 0) return false
 
@@ -212,26 +333,65 @@ export async function findActivityWithFields(
     [activityId]
   )
 
-  return {
-    ...mapActivityRow(activityRow),
-    fields: fieldsResult.rows.map(mapFieldRow)
-  }
+  return mapActivityDetail(
+    activityRow,
+    fieldsResult.rows,
+    activityRow.user_name,
+    activityRow.user_wechat_qrcode_url
+  )
 }
 
 /**
- * 仅检查活动是否存在（不查组件，用于提交时校验 activityId）
- * 返回活动的 user_id（营销人员），便于 entries 表写入 marketing_user_id。
+ * 读取活动的数据码访问凭证（仅后台鉴权接口调用）
+ *
+ * data_token 绝不能通过公开的 /entry/activity/:activityId 下发，
+ * 否则任何扫码用户都能拿到数据码凭证、绕过数据码访问控制。
+ * 受 DataScope 约束：营销人员只能读取自己名下活动的凭证。
+ */
+export async function findDataToken(
+  activityId: number,
+  scope: DataScope = {}
+): Promise<string | null> {
+  const conditions = ['id = $1', 'deleted_at IS NULL']
+  const params: unknown[] = [activityId]
+  if (scope.marketerId !== undefined) {
+    params.push(scope.marketerId)
+    conditions.push(`user_id = $${params.length}`)
+  }
+  const { rows } = await pool.query<{ data_token: string }>(
+    `SELECT data_token FROM marketing_activities
+      WHERE ${conditions.join(' AND ')} LIMIT 1`,
+    params
+  )
+  return rows[0]?.data_token ?? null
+}
+
+/**
+ * 仅检查活动是否存在及时间范围（不查组件，用于提交时校验 activityId）
+ * 返回活动的 user_id（营销人员）与开始/结束时间，便于写入 marketing_user_id 与状态校验。
  */
 export async function findActivityForSubmit(
   activityId: number
-): Promise<{ id: number; userId: number } | null> {
-  const { rows } = await pool.query<{ id: number; user_id: number }>(
-    `SELECT id, user_id FROM marketing_activities
+): Promise<{ id: number; userId: number; startTime: string | null; endTime: string | null } | null> {
+  const { rows } = await pool.query<{
+    id: number
+    user_id: number
+    start_time: Date | null
+    end_time: Date | null
+  }>(
+    `SELECT id, user_id, start_time, end_time FROM marketing_activities
       WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
     [activityId]
   )
   const row = rows[0]
-  return row ? { id: row.id, userId: row.user_id } : null
+  return row
+    ? {
+        id: row.id,
+        userId: row.user_id,
+        startTime: row.start_time ? row.start_time.toISOString() : null,
+        endTime: row.end_time ? row.end_time.toISOString() : null
+      }
+    : null
 }
 
 // ===========================================================================
@@ -247,17 +407,19 @@ export async function createActivity(input: CreateActivityInput): Promise<Activi
     // 1. 写入主表
     const activityResult = await client.query<ActivityRow>(
       `INSERT INTO marketing_activities
-         (name, user_id, logo_url, company_name, company_logo_url, expected_audience)
-       VALUES ($1, $2, $3, $4, $5, $6)
+         (name, user_id, logo_url, company_name, company_logo_url, expected_audience, start_time, end_time)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING id, name, user_id, logo_url, company_name, company_logo_url,
-                 expected_audience, created_at, updated_at, deleted_at`,
+                 expected_audience, start_time, end_time, created_at, updated_at, deleted_at`,
       [
         input.name,
         Number(input.userId),
         input.logoUrl,
         input.companyName,
         input.companyLogoUrl,
-        input.expectedAudience
+        input.expectedAudience,
+        input.startTime ?? null,
+        input.endTime ?? null
       ]
     )
     const activityRow = activityResult.rows[0]
@@ -280,26 +442,15 @@ export async function createActivity(input: CreateActivityInput): Promise<Activi
       fieldParams
     )
 
-    // 3. 查询营销人员名称（users 表）
-    const userResult = await client.query<{ name: string }>(
-      'SELECT name FROM users WHERE id = $1',
+    // 3. 查询营销人员名称与微信二维码（users 表）
+    const userResult = await client.query<{ name: string; wechat_qrcode_url: string }>(
+      'SELECT name, wechat_qrcode_url FROM users WHERE id = $1',
       [Number(input.userId)]
     )
     const userName = userResult.rows[0]?.name ?? ''
+    const wechatQrcodeUrl = userResult.rows[0]?.wechat_qrcode_url ?? ''
 
-    return {
-      id: String(newActivityId),
-      name: activityRow.name,
-      userId: String(activityRow.user_id),
-      userName,
-      logoUrl: activityRow.logo_url,
-      companyName: activityRow.company_name,
-      companyLogoUrl: activityRow.company_logo_url,
-      expectedAudience: activityRow.expected_audience,
-      createdAt: activityRow.created_at.toISOString(),
-      updatedAt: activityRow.updated_at.toISOString(),
-      fields: fieldResult.rows.map(mapFieldRow)
-    }
+    return mapActivityDetail(activityRow, fieldResult.rows, userName, wechatQrcodeUrl)
   })
 }
 
@@ -338,10 +489,11 @@ export async function updateActivity(
     const activityResult = await client.query<ActivityRow>(
       `UPDATE marketing_activities
           SET name = $1, user_id = $2, logo_url = $3, company_name = $4,
-              company_logo_url = $5, expected_audience = $6, updated_at = now()
-        WHERE id = $7
+              company_logo_url = $5, expected_audience = $6,
+              start_time = $7, end_time = $8, updated_at = now()
+        WHERE id = $9
         RETURNING id, name, user_id, logo_url, company_name, company_logo_url,
-                  expected_audience, created_at, updated_at, deleted_at`,
+                  expected_audience, start_time, end_time, created_at, updated_at, deleted_at`,
       [
         input.name,
         Number(input.userId),
@@ -349,6 +501,8 @@ export async function updateActivity(
         input.companyName,
         input.companyLogoUrl,
         input.expectedAudience,
+        input.startTime ?? null,
+        input.endTime ?? null,
         activityId
       ]
     )
@@ -377,25 +531,14 @@ export async function updateActivity(
       fieldParams
     )
 
-    // 5. 查询营销人员名称
-    const userResult = await client.query<{ name: string }>(
-      'SELECT name FROM users WHERE id = $1',
+    // 5. 查询营销人员名称与微信二维码
+    const userResult = await client.query<{ name: string; wechat_qrcode_url: string }>(
+      'SELECT name, wechat_qrcode_url FROM users WHERE id = $1',
       [Number(input.userId)]
     )
     const userName = userResult.rows[0]?.name ?? ''
+    const wechatQrcodeUrl = userResult.rows[0]?.wechat_qrcode_url ?? ''
 
-    return {
-      id: String(activityRow.id),
-      name: activityRow.name,
-      userId: String(activityRow.user_id),
-      userName,
-      logoUrl: activityRow.logo_url,
-      companyName: activityRow.company_name,
-      companyLogoUrl: activityRow.company_logo_url,
-      expectedAudience: activityRow.expected_audience,
-      createdAt: activityRow.created_at.toISOString(),
-      updatedAt: activityRow.updated_at.toISOString(),
-      fields: fieldResult.rows.map(mapFieldRow)
-    }
+    return mapActivityDetail(activityRow, fieldResult.rows, userName, wechatQrcodeUrl)
   })
 }

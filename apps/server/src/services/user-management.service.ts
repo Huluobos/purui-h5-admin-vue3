@@ -9,6 +9,7 @@ import {
   searchUsers,
   softDeleteUser,
   updatePassword,
+  updateWechatQrcode,
   verifyPasswordForUser
 } from '../repositories/users.repository'
 import type {
@@ -73,7 +74,8 @@ export async function addUser(
   const newId = await createUser({
     username: input.username,
     passwordHash,
-    name: input.name
+    name: input.name,
+    wechatQrcodeUrl: input.wechatQrcodeUrl
   })
 
   const newUser = await findActiveUserById(newId)
@@ -230,4 +232,59 @@ async function doUpdate(
     { operator: operator.username, targetUser: targetUsername, isReset: isResetByAdmin },
     '用户密码已修改，所有会话已吊销'
   )
+}
+
+// ===========================================================================
+// 编辑用户信息（营销人员微信二维码，仅管理员）
+// ===========================================================================
+
+/**
+ * 更新营销人员微信二维码图片地址
+ * - 仅管理员可操作（路由层 requireAdmin 保证）；
+ * - url 传空串表示清除已设置的二维码；
+ * - 只接受本服务自建 CDN 的 /cdn/ 路径，避免存入任意外链。
+ */
+export async function updateUserWechatQrcode(
+  targetUserId: string,
+  url: string,
+  operator: AdminUser,
+  context: AuditContext
+): Promise<UserListItem> {
+  if (!/^\d+$/.test(targetUserId)) {
+    throw new ApiError(ErrorCode.INVALID_PARAMS, '用户 ID 格式不正确')
+  }
+  if (url && !/^\/cdn\/[A-Za-z0-9_./-]+\.(jpg|jpeg|png|webp|gif)$/i.test(url)) {
+    throw new ApiError(ErrorCode.INVALID_PARAMS, '微信二维码必须是通过上传接口获取的图片地址')
+  }
+
+  const target = await findActiveUserById(Number(targetUserId))
+  if (!target) {
+    throw new ApiError(ErrorCode.RECORD_NOT_FOUND, '用户不存在或已被删除')
+  }
+
+  const updated = await updateWechatQrcode(Number(target.id), url)
+  if (!updated) {
+    throw new ApiError(ErrorCode.SERVER_ERROR, '微信二维码更新失败')
+  }
+
+  await insertAuditLogSafely({
+    userId: Number(operator.id),
+    username: operator.username,
+    action: 'update_user_wechat_qrcode',
+    targetType: 'user',
+    targetId: target.id,
+    detail: { targetUsername: target.username, cleared: !url },
+    ip: context.ip,
+    userAgent: context.userAgent
+  })
+  logger.info(
+    { operator: operator.username, targetUser: target.username, url: url || '(cleared)' },
+    '营销人员微信二维码已更新'
+  )
+
+  const refreshed = await findActiveUserById(Number(target.id))
+  if (!refreshed) {
+    throw new ApiError(ErrorCode.SERVER_ERROR, '更新后查询用户失败')
+  }
+  return refreshed
 }

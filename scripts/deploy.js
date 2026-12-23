@@ -25,7 +25,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -416,14 +416,74 @@ echo "DB_BACKUP_OK"
     );
     ok(`Server dist 备份完成 → ${REMOTE.backupDir}/server_dist_${TS}.tgz`);
   }
+
+  // 清理过旧备份，避免每次发布全量 dump + tgz 无限堆积
+  await pruneBackups(opts);
+}
+
+/** 仅保留最近 KEEP_BACKUP_SETS 个时间戳分组的备份文件 */
+const KEEP_BACKUP_SETS = 10;
+
+async function pruneBackups(opts) {
+  const script = [
+    'const fs = require("fs");',
+    `const dir = ${JSON.stringify(REMOTE.backupDir)};`,
+    `const keep = ${KEEP_BACKUP_SETS};`,
+    'const re = /^(purui|h5|admin|server_dist)_(\\d{8}_\\d{6})\\.(dump|sql|tgz)$/;',
+    'const byTs = new Map();',
+    'for (const name of fs.readdirSync(dir)) {',
+    '  const m = re.exec(name);',
+    '  if (!m) continue;',
+    '  const ts = m[2];',
+    '  if (!byTs.has(ts)) byTs.set(ts, []);',
+    '  byTs.get(ts).push(name);',
+    '}',
+    'const stamps = [...byTs.keys()].sort().reverse();',
+    'let removed = 0;',
+    'for (const ts of stamps.slice(keep)) {',
+    '  for (const name of byTs.get(ts)) { fs.unlinkSync(dir + "/" + name); removed++; }',
+    '}',
+    'console.log(`PRUNED ${removed} files, kept ${Math.min(stamps.length, keep)} sets`);',
+  ].join('\n');
+  const b64 = Buffer.from(script, 'utf8').toString('base64');
+  const r = await ssh(`echo ${b64} | base64 -d | node`, opts);
+  if (r.code !== 0) {
+    warn(`备份清理失败（不影响本次发布）：${r.stderr.trim()}`);
+    return;
+  }
+  const match = /PRUNED \d+ files[^\n]*/.exec(r.stdout);
+  ok(match ? match[0] : '备份清理完成');
 }
 
 // =============================================================================
 // 5. 传输（rsync）
 // =============================================================================
 
+/**
+ * 给 index.html 引用的入口资源附加发版版本号 (?v=YYYYMMDD_HHMMSS)
+ *
+ * 背景：/assets/ 设了 1 年 immutable 缓存。若入口 JS 内容没变，Vite 生成的
+ * 文件名 hash 也不变，浏览器会复用旧入口，进而加载旧的懒加载子 chunk，
+ * 导致只改了某个页面时发版不生效。追加版本号让每次发版的入口 URL 都成为新缓存键。
+ */
+function stampEntryAssets(distDir) {
+  const htmlPath = join(distDir, 'index.html');
+  if (!existsSync(htmlPath)) return false;
+  const html = readFileSync(htmlPath, 'utf8');
+  const stamped = html.replace(
+    /((?:src|href)="[^"]*\/assets\/[^"]+\.(?:js|css))(?:\?v=\d{8}_\d{6})?(")/g,
+    `$1?v=${TS}$2`
+  );
+  if (stamped === html) return false;
+  writeFileSync(htmlPath, stamped, 'utf8');
+  return true;
+}
+
 async function transfer(target, opts) {
   if (target === 'all' || target === 'h5') {
+    if (stampEntryAssets(LOCAL.h5Dist)) {
+      info(`H5 index.html 入口资源已加发版版本号 ?v=${TS}`);
+    }
     info(`rsync H5 dist → ${REMOTE.h5Dir}`);
     // 排除 macOS 资源文件
     const r = await rsync(`${LOCAL.h5Dist}/`, REMOTE.h5Dir, ['._*', '.DS_Store'], opts);
@@ -432,6 +492,9 @@ async function transfer(target, opts) {
   }
 
   if (target === 'all' || target === 'admin') {
+    if (stampEntryAssets(LOCAL.adminDist)) {
+      info(`Admin index.html 入口资源已加发版版本号 ?v=${TS}`);
+    }
     info(`rsync Admin dist → ${REMOTE.adminDir}`);
     const r = await rsync(`${LOCAL.adminDist}/`, REMOTE.adminDir, ['._*', '.DS_Store'], opts);
     if (r.code !== 0) throw new Error(`Admin rsync 失败：${r.stderr.trim()}`);
@@ -647,7 +710,7 @@ async function main() {
   // host 别名覆盖
   if (argv.host) SSH_HOST_ALIAS = argv.host;
 
-  const opts = { dryRun: argv.dryRun };
+  const opts = { dryRun: argv.dryRun, skipBuild: argv.skipBuild };
 
   console.log(`\n${c.bold}普瑞项目 一键发布${c.reset}`);
   console.log(`  目标      : ${argv.target}`);

@@ -9,9 +9,9 @@ import { request } from './http'
 import {
   buildMockActivity,
   buildMockActivityData,
+  buildMockMarketingQrcode,
   mockBatchSubmit,
-  mockSingleSubmit,
-  mockRevokeBatch
+  mockSingleSubmit
 } from './mock'
 
 /**
@@ -32,13 +32,33 @@ export async function getActivity(activityId: string): Promise<MarketingActivity
 
 /**
  * 获取数据码页面的活动获客数据分析（H5 无需登录）
- * 合作企业扫码进入 /data 页面时调用，按活动 ID 读取本场活动的获客统计与列表。
+ * 合作企业扫码进入 /data 页面时调用，需同时携带数据码链接中的随机凭证 t；
+ * 服务端按 activityId + t 双重校验，避免通过自增活动 ID 遍历客户数据。
  */
-export async function getActivityData(activityId: string): Promise<ActivityDataAnalysis> {
+export async function getActivityData(
+  activityId: string,
+  dataToken: string
+): Promise<ActivityDataAnalysis> {
   if (appConfig.useMock) return buildMockActivityData(activityId)
   return request<ActivityDataAnalysis>({
     url: `/entry/activity-data/${encodeURIComponent(activityId)}`,
-    method: 'GET'
+    method: 'GET',
+    params: { t: dataToken }
+  })
+}
+
+/**
+ * 按用户随机访问凭证查询所属营销人员的微信二维码（H5 咨询弹窗用）
+ * 无需登录，服务端凭 accessToken 反查所属营销人员，不信任自增 userId。
+ */
+export async function getMarketingQrcode(
+  accessToken: string
+): Promise<{ marketerName: string; wechatQrcodeUrl: string }> {
+  if (appConfig.useMock) return buildMockMarketingQrcode(accessToken)
+  return request<{ marketerName: string; wechatQrcodeUrl: string }>({
+    url: '/entry/marketing-qrcode',
+    method: 'GET',
+    params: { accessToken }
   })
 }
 
@@ -47,23 +67,6 @@ export async function submitBatch(payload: BatchSubmitPayload): Promise<BatchSub
   if (appConfig.useMock) return mockBatchSubmit(payload)
   return request<BatchSubmitResult>({
     url: '/entry/submit-batch',
-    method: 'POST',
-    data: payload
-  })
-}
-
-/**
- * 用户撤销整批提交（点击"再次提交"按钮触发）
- * - 按批次幂等键软删后端记录（deleted_at 非空，deleted_by 留空表示用户自删）；
- * - 撤销后同手机号可以重新提交。
- */
-export async function revokeBatch(payload: {
-  activityId: string
-  requestId: string
-}): Promise<{ deletedCount: number }> {
-  if (appConfig.useMock) return mockRevokeBatch(payload)
-  return request<{ deletedCount: number }>({
-    url: '/entry/revoke-batch',
     method: 'POST',
     data: payload
   })

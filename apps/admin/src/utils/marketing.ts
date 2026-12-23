@@ -24,29 +24,42 @@ export function buildActivityQrContent(activityId: string): string {
 /**
  * 生成「数据码」扫码内容：合作企业扫码查看本场活动获客数据。
  *
- * 与活动码指向的表单页不同，数据码指向 H5 的 /data 页面：
- *   `{baseUrl}/#/data?activityId={id}`
- * 示例：activityId='20' → 'https://huluobos.bond/#/data?activityId=20'
+ * 与活动码指向的表单页不同，数据码指向 H5 的 /data 页面并携带随机访问凭证 t：
+ *   `{baseUrl}/#/data?activityId={id}&t={dataToken}`
+ * 客户无需登录，但服务端会校验 t 与活动 data_token 是否匹配，
+ * 避免通过自增 activityId 遍历全部客户姓名与手机号。
  *
  * H5 基础地址与活动码共用同一套配置（VITE_H5_BASE_URL > window.location.origin），
- * 保证两个二维码的域名始终一致。
+ * 保证两个二维码的域名始终一致；凭证缺失时不生成链接，防止生成无保护的数据码。
  */
-export function buildDataQrContent(activityId: string): string {
+export function buildDataQrContent(activityId: string, dataToken: string): string {
+  return buildDataQrContentWithOrigin(activityId, dataToken)
+}
+
+/**
+ * 可传入自定义 origin 的数据码 URL 构造（供单元测试脱离 window 环境验证）
+ */
+export function buildDataQrContentWithOrigin(
+  activityId: string,
+  dataToken: string,
+  origin?: string
+): string {
   const trimmed = activityId.trim()
-  if (!trimmed) {
+  const token = dataToken.trim()
+  if (!trimmed || !token) {
     return ''
   }
-  return `${resolveH5Base()}/#/data?activityId=${encodeURIComponent(trimmed)}`
+  return `${resolveH5Base(origin)}/#/data?activityId=${encodeURIComponent(trimmed)}&t=${encodeURIComponent(token)}`
 }
 
 /**
  * 解析 H5 基础地址（去掉末尾斜杠 + 部署基础路径）。
  * 活动码与数据码共用，避免两处拼接规则漂移。
  */
-function resolveH5Base(): string {
-  // 基础地址优先级：VITE_H5_BASE_URL（显式配置的 H5 入口）> window.location.origin（兜底）
+function resolveH5Base(override?: string): string {
+  // 基础地址优先级：override（测试传入）> VITE_H5_BASE_URL > window.location.origin
   // 生产环境后台可能跑在 3000 端口，而 H5 入口在 443 端口，必须显式配置
-  const h5Base = import.meta.env.VITE_H5_BASE_URL as string | undefined
+  const h5Base = override || (import.meta.env.VITE_H5_BASE_URL as string | undefined)
   const origin = h5Base || (typeof window !== 'undefined' ? window.location.origin : '')
   return `${origin.replace(/\/$/, '')}${getBaseUrl()}`
 }

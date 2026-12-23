@@ -2,7 +2,7 @@
 /**
  * 指标卡片
  * 只负责展示，数据与图标由父组件通过 props / 插槽传入。
- * clickable 为 true 时整卡可点击（例如点击「今日扫码」跳转对应列表）。
+ * clickable 为 true 时整卡可点击（例如点击「我的活动」数量卡片跳转对应列表）。
  */
 const props = defineProps<{
   /** 指标名称 */

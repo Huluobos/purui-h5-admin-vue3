@@ -1,12 +1,13 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { softDeleteBatchByScene } from '../repositories/entries.repository'
+import { findMarketerQrcodeByAccessToken } from '../repositories/entries.repository'
 import { getActivityData } from '../services/activity-data.service'
 import { submitBatch, submitEntry } from '../services/entry.service'
 import { getActivityDetail } from '../services/marketing.service'
 import { ApiError, ErrorCode } from '../utils/errors'
 import type { GenderCode } from '../types/domain'
 import { asyncHandler } from '../utils/async-handler'
+import { consumeRateLimit } from '../utils/rate-limit'
 import { getRequestMeta } from '../utils/request-meta'
 import { sendSuccess } from '../utils/response'
 import { parseInput } from '../utils/validation'
@@ -15,6 +16,7 @@ import { parseInput } from '../utils/validation'
  * H5 接口（无需登录）
  *   GET  /entry/activity/:activityId   按 activityId 获取活动信息 + 表单配置（供 H5 渲染）
  *   GET  /entry/activity-data/:activityId  按 activityId 获取本场活动获客数据分析（数据码页面）
+ *   GET  /entry/marketing-qrcode        按用户访问凭证获取所属营销人员微信二维码（咨询弹窗）
  *   POST /entry/submit                 单条表单提交（兼容旧 H5）
  *   POST /entry/submit-batch           批量提交（家长 + 多条孩子）
  */
@@ -79,14 +81,47 @@ router.get(
 // ===========================================================================
 
 /**
- * 按 activityId 返回单场活动的获客数据分析。
- * 数据码为公开二维码，无需登录；活动不存在或已删除返回 40402。
+ * 按 activityId + 数据码凭证 t 返回单场活动的获客数据分析。
+ * 客户无需登录，但必须持有数据码链接中的随机凭证 t；凭证缺失或不匹配返回 40301。
  */
 router.get(
   '/activity-data/:activityId',
   asyncHandler(async (req, res) => {
     const params = parseInput(activityIdParamSchema, req.params)
-    sendSuccess(res, await getActivityData(params.activityId), '获取成功')
+    const token = typeof req.query.t === 'string' ? req.query.t : undefined
+    sendSuccess(res, await getActivityData(params.activityId, token), '获取成功')
+  })
+)
+
+// ===========================================================================
+// H5：所属营销人员微信二维码（咨询弹窗）
+// ===========================================================================
+
+/** 用户访问凭证：64 位小写十六进制随机串（不可枚举，无需登录） */
+const accessTokenQuerySchema = z.object({
+  accessToken: z
+    .string({ required_error: '用户凭证不能为空', invalid_type_error: '用户凭证必须为字符串' })
+    .regex(/^[0-9a-f]{64}$/, '用户凭证无效，请重新扫码提交')
+})
+
+/**
+ * 凭提交后下发的随机 accessToken 查询该用户所属营销人员的微信二维码。
+ * 不信任自增 userId/activityId，避免遍历他人信息；仅返回展示用的姓名与二维码地址。
+ */
+router.get(
+  '/marketing-qrcode',
+  asyncHandler(async (req, res) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown'
+    const limit = consumeRateLimit(`marketing-qrcode:ip:${ip}`, 120, 60 * 60 * 1000)
+    if (!limit.allowed) {
+      throw new ApiError(ErrorCode.RATE_LIMITED, '请求过于频繁，请稍后再试')
+    }
+    const { accessToken } = parseInput(accessTokenQuerySchema, req.query)
+    const qrcode = await findMarketerQrcodeByAccessToken(accessToken)
+    if (!qrcode) {
+      throw new ApiError(ErrorCode.FORBIDDEN, '用户凭证无效或已失效，请重新扫码提交')
+    }
+    sendSuccess(res, qrcode, '获取成功')
   })
 )
 
@@ -181,7 +216,6 @@ router.post(
     const hasParent = payload.persons.some((p) => !p.isChild)
     if (!hasParent) {
       // 家长缺失：所有人员都是孩子，不合理
-      const { ApiError, ErrorCode } = await import('../utils/errors')
       throw new ApiError(ErrorCode.INVALID_PARAMS, '至少需要包含一位家长')
     }
 
@@ -201,45 +235,6 @@ router.post(
       getRequestMeta(req)
     )
     sendSuccess(res, records, '提交成功')
-  })
-)
-
-// ===========================================================================
-// H5：用户自删整个批次（点击"再次提交"触发）
-// ===========================================================================
-
-/**
- * 用户撤销自己的整批提交。
- * - 客户端传 activityId + 当初提交时的 batchRequestId（= entries.scene）；
- * - 后端按 scene 把同批次全部记录软删：deleted_at = now()，deleted_by = NULL（NULL 表示用户自删，后台删除会填管理员账号）；
- * - 软删后同活动不再命中手机号唯一约束和幂等约束，用户重新提交可落新记录；
- * - 返回 deletedCount 表示本次软删的行数；如果是 0 则表示该批次已被软删过或从未提交。
- */
-const revokeBatchSchema = z.object({
-  activityId: trimmedRequiredString(32),
-  // 批次幂等键（批量提交时前端生成的 batchRequestId），存入 entries.scene 字段
-  requestId: trimmedRequiredString(64)
-})
-
-router.post(
-  '/revoke-batch',
-  asyncHandler(async (req, res) => {
-    const payload = parseInput(revokeBatchSchema, req.body)
-
-    // 活动必须存在（用户撤销时活动可能已关闭）——只校验存在性，不校验未关闭
-    // 复用 resolveActivityForSubmit 或简单查一下即可，这里简单查
-    const { findActivityForSubmit } = await import('../repositories/activities.repository')
-    const act = await findActivityForSubmit(Number(payload.activityId))
-    if (!act) {
-      throw new ApiError(ErrorCode.ACTIVITY_NOT_FOUND, '活动不存在或已关闭')
-    }
-
-    const deletedCount = await softDeleteBatchByScene(payload.requestId)
-    if (deletedCount === 0) {
-      throw new ApiError(ErrorCode.RECORD_NOT_FOUND, '未找到可撤销的提交记录（可能已撤销或从未提交过）')
-    }
-
-    sendSuccess(res, { deletedCount }, '撤销成功')
   })
 )
 

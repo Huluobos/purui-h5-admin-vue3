@@ -10,6 +10,8 @@ import {
   buildParentPerson,
   buildPersons,
   createRequestId,
+  formatActivityTime,
+  resolveActivityStatus,
   isValidAge,
   isValidMobile,
   validateForm
@@ -298,5 +300,32 @@ describe('边界', () => {
     draft.children = [{ name: '张小宝', age: 8 }]
     const issues = validateForm(draft, ACTIVITY_A_FIELDS)
     expect(issues).toEqual([])
+  })
+})
+
+describe('resolveActivityStatus · H5 活动状态兜底', () => {
+  const NOW = Date.parse('2026-12-23T12:00:00+08:00')
+  const START = '2026-12-23T10:00:00+08:00'
+  const END = '2026-12-24T10:00:00+08:00'
+
+  it('无开始/结束时间 → 正在进行', () => {
+    expect(resolveActivityStatus(null, null, NOW)).toBe('ongoing')
+  })
+
+  it('未到开始时间 → 待开始', () => {
+    expect(resolveActivityStatus('2026-12-24T00:00:00+08:00', END, NOW)).toBe('pending')
+  })
+
+  it('已过结束时间 → 已过期', () => {
+    expect(resolveActivityStatus(START, '2026-12-20T00:00:00+08:00', NOW)).toBe('expired')
+  })
+
+  it('进行中 → ongoing', () => {
+    expect(resolveActivityStatus(START, END, NOW)).toBe('ongoing')
+  })
+
+  it('formatActivityTime 输出 YYYY-MM-DD HH:mm:ss 或空串', () => {
+    expect(formatActivityTime('2026-12-23T12:00:00+08:00')).toBe('2026-12-23 12:00:00')
+    expect(formatActivityTime(null)).toBe('')
   })
 })

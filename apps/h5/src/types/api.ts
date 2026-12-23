@@ -30,6 +30,10 @@ export const API_ERROR_CODES = {
   ACCOUNT_EXISTS: 40902,
   /** OCR 识别不清晰，前端提示重拍 */
   OCR_LOW_CONFIDENCE: 42201,
+  /** 活动尚未开始 */
+  ACTIVITY_NOT_STARTED: 42202,
+  /** 活动已过期 */
+  ACTIVITY_EXPIRED: 42203,
   /** 服务端内部错误 */
   SERVER_ERROR: 50000
 } as const

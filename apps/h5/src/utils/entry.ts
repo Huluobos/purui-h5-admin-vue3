@@ -1,6 +1,7 @@
 import { API_ERROR_CODES } from '@/types/api'
 import {
   type ActivityFieldConfig,
+  type ActivityStatus,
   type ComponentId,
   type FormDraft,
   type PersonPayload,
@@ -250,4 +251,34 @@ export function createRequestId(): string {
           .join('')
       : Math.random().toString(16).slice(2).padEnd(32, '0')
   return `batch_${Date.now().toString(36)}_${hex}`
+}
+
+/**
+ * 根据开始/结束时间计算活动状态（后端已在 activityStatus 下发，此处仅作兜底）。
+ * 口径与后端 activity-status.ts 一致：任一时间为空表示不限制。
+ */
+export function resolveActivityStatus(
+  startTime?: string | null,
+  endTime?: string | null,
+  now: number = Date.now()
+): ActivityStatus {
+  if (endTime) {
+    const end = Date.parse(endTime)
+    if (!Number.isNaN(end) && now > end) return 'expired'
+  }
+  if (startTime) {
+    const start = Date.parse(startTime)
+    if (!Number.isNaN(start) && now < start) return 'pending'
+  }
+  return 'ongoing'
+}
+
+/** ISO 时间 → YYYY-MM-DD HH:mm:ss（浏览器本地时区） */
+export function formatActivityTime(value?: string | null): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }

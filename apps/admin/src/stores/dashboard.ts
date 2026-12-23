@@ -1,11 +1,15 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
+  fetchActivityStatusList,
   fetchMarketerStats,
+  fetchMyActivityCounts,
   fetchStatsOverview,
   fetchTodayScanStat
 } from '@/api/submissions'
 import { useAuthStore } from '@/stores/auth'
+import type { ActivityListItem, MyActivityCounts } from '@/types/marketing'
+import type { PageResult } from '@/types/api'
 import type { MarketerStats, StatsOverview, TodayScanStat } from '@/types/submission'
 
 /**
@@ -23,6 +27,10 @@ export const useDashboardStore = defineStore('dashboard', () => {
   const todayScan = ref<TodayScanStat | null>(null)
   /** 营销人员维度统计（仅管理员） */
   const marketerStats = ref<MarketerStats | null>(null)
+  /** 「我的活动」数量统计（仅营销人员） */
+  const myActivityCounts = ref<MyActivityCounts | null>(null)
+  /** 待开始 / 正在进行活动总数（仅管理员） */
+  const adminActivityTotals = ref<{ pending: number; ongoing: number } | null>(null)
   /** 加载状态 */
   const loading = ref(false)
 
@@ -35,15 +43,32 @@ export const useDashboardStore = defineStore('dashboard', () => {
         fetchStatsOverview(),
         fetchTodayScanStat()
       ]
-      // 营销人员统计仅管理员可见，非管理员跳过该请求
+      // 按角色只请求各自可见的统计，避免无意义的 403
       if (authStore.isAdmin) {
-        requests.push(fetchMarketerStats())
+        requests.push(
+          fetchMarketerStats(),
+          fetchActivityStatusList('pending', 1, 1),
+          fetchActivityStatusList('ongoing', 1, 1)
+        )
+      } else {
+        requests.push(fetchMyActivityCounts())
       }
 
-      const [stats, scan, marketers] = await Promise.all(requests)
+      const [stats, scan, extra, pendingResult, ongoingResult] = await Promise.all(requests)
       overview.value = stats as StatsOverview
       todayScan.value = scan as TodayScanStat
-      marketerStats.value = (marketers as MarketerStats | undefined) ?? null
+      if (authStore.isAdmin) {
+        marketerStats.value = (extra as MarketerStats | undefined) ?? null
+        adminActivityTotals.value = {
+          pending: (pendingResult as PageResult<ActivityListItem> | undefined)?.total ?? 0,
+          ongoing: (ongoingResult as PageResult<ActivityListItem> | undefined)?.total ?? 0
+        }
+        myActivityCounts.value = null
+      } else {
+        myActivityCounts.value = (extra as MyActivityCounts | undefined) ?? null
+        marketerStats.value = null
+        adminActivityTotals.value = null
+      }
     } finally {
       loading.value = false
     }
@@ -53,6 +78,8 @@ export const useDashboardStore = defineStore('dashboard', () => {
     overview,
     todayScan,
     marketerStats,
+    myActivityCounts,
+    adminActivityTotals,
     loading,
     load
   }

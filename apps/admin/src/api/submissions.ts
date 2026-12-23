@@ -1,5 +1,6 @@
 import { appConfig } from '@/config'
 import type { PageResult } from '@/types/api'
+import type { ActivityListItem, MyActivityCounts } from '@/types/marketing'
 import type {
   MarketerStats,
   StatsOverview,
@@ -85,6 +86,39 @@ export function fetchMarketerStats(): Promise<MarketerStats> {
   return request<MarketerStats>({
     url: '/admin/stats/marketers',
     method: 'get'
+  })
+}
+
+/**
+ * 「我的活动」数量统计（仅营销人员看板展示）
+ * 服务端按 DataScope 强制限定为当前登录营销人员名下的活动。
+ */
+export function fetchMyActivityCounts(): Promise<MyActivityCounts> {
+  if (appConfig.useMock) {
+    return mockApi.myActivityCounts()
+  }
+  return request<MyActivityCounts>({
+    url: '/admin/stats/my-activities',
+    method: 'get'
+  })
+}
+
+/**
+ * 看板活动分页列表（仅管理员：待开始 / 正在进行）
+ * 服务端按开始时间距当前时间的远近排序，离得近的排在前面。
+ */
+export function fetchActivityStatusList(
+  status: 'pending' | 'ongoing',
+  page: number,
+  pageSize: number
+): Promise<PageResult<ActivityListItem>> {
+  if (appConfig.useMock) {
+    return mockApi.activityStatusList(status, page, pageSize)
+  }
+  return request<PageResult<ActivityListItem>>({
+    url: '/admin/stats/activity-list',
+    method: 'get',
+    params: { status, page, pageSize }
   })
 }
 

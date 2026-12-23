@@ -16,6 +16,21 @@ export interface ComponentDictItem {
   field: string
 }
 
+/** 活动状态：ongoing 正在进行 / pending 待开始 / expired 已过期 */
+export type ActivityStatus = 'ongoing' | 'pending' | 'expired'
+
+/** 看板「我的活动」数量统计（仅营销人员看板展示） */
+export interface MyActivityCounts {
+  /** 活动总数量 */
+  total: number
+  /** 待开始数量 */
+  pending: number
+  /** 已过期数量 */
+  expired: number
+  /** 正在进行数量 */
+  ongoing: number
+}
+
 /** 营销活动主表列表项 */
 export interface ActivityListItem {
   id: string
@@ -31,8 +46,14 @@ export interface ActivityListItem {
   companyName: string
   /** 合作企业 logo 图片 URL（选填，空串表示未设置） */
   companyLogoUrl: string
-  /** 活动人数预估（选填，null 表示未填写） */
+  /** 活动人数预估（新建必填；存量历史数据可能为 null） */
   expectedAudience: number | null
+  /** 活动开始时间（ISO 8601，新建必填；存量历史数据可能为 null） */
+  startTime: string | null
+  /** 活动结束时间（ISO 8601，新建必填；存量历史数据可能为 null） */
+  endTime: string | null
+  /** 服务端计算的活动状态（列表亦可在前端按时间再计算） */
+  activityStatus: ActivityStatus
   createdAt: string
   updatedAt: string
 }
@@ -54,6 +75,12 @@ export interface ActivityDetail {
   companyName: string
   companyLogoUrl: string
   expectedAudience: number | null
+  /** 活动开始时间（ISO 8601，新建必填；存量历史数据可能为 null） */
+  startTime: string | null
+  /** 活动结束时间（ISO 8601，新建必填；存量历史数据可能为 null） */
+  endTime: string | null
+  /** 服务端计算的活动状态 */
+  activityStatus: ActivityStatus
   createdAt: string
   updatedAt: string
   /** 组件配置列表，按创建顺序返回 */
@@ -68,8 +95,12 @@ export interface CreateActivityPayload {
   companyName: string
   /** 合作企业 logo（选填） */
   companyLogoUrl: string
-  /** 活动人数预估（选填） */
-  expectedAudience: number | null
+  /** 活动人数预估（必填，非负整数） */
+  expectedAudience: number
+  /** 活动开始时间（ISO 8601 或 YYYY-MM-DD HH:mm:ss，必填） */
+  startTime: string
+  /** 活动结束时间（ISO 8601 或 YYYY-MM-DD HH:mm:ss，必填） */
+  endTime: string
   /** 组件配置数组（至少 1 个，componentId 不可重复） */
   fields: Array<{
     componentId: number

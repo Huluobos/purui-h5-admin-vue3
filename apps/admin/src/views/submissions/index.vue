@@ -144,8 +144,7 @@ function visionOf(recordId: string): VisionInfo | undefined {
 
 /**
  * 从路由 query 初始化筛选条件
- * 看板「今日扫码」指标卡会带上当天日期跳转过来，
- * 保证列表 total 与指标卡使用完全相同的统计口径。
+ * 支持直接携带日期等筛选参数进入列表页，便于按同一口径核对数据。
  */
 function applyQueryFilters(): void {
   const { startDate, endDate, keyword, gender } = route.query

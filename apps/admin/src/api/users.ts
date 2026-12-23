@@ -13,6 +13,7 @@ import { mockApi } from './mock'
  * - POST   /admin/users/:id/password       修改密码
  *     · 管理员 → 免原密码，可改任何人
  *     · 营销人员 → 只能改自己，必须传 oldPassword
+ * - PUT    /admin/users/:id/wechat-qrcode  编辑营销人员微信二维码（仅管理员）
  */
 
 /** 用户列表 */
@@ -79,5 +80,17 @@ export function changePassword(id: string, payload: ChangePasswordPayload): Prom
     url: `/admin/users/${id}/password`,
     method: 'post',
     data: payload
+  })
+}
+
+/** 编辑营销人员微信二维码（仅管理员；传空串可清除） */
+export function updateUserWechatQrcode(id: string, wechatQrcodeUrl: string): Promise<UserListItem> {
+  if (appConfig.useMock) {
+    return mockApi.updateUserWechatQrcode(id, wechatQrcodeUrl)
+  }
+  return request<UserListItem>({
+    url: `/admin/users/${id}/wechat-qrcode`,
+    method: 'put',
+    data: { wechatQrcodeUrl }
   })
 }

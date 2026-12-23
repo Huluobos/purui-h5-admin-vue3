@@ -23,6 +23,9 @@ build/
 *secret*.md
 *credential*.md
 
+# ===== 自建图片 CDN 本地上传目录 =====
+uploads/
+
 # ===== 日志与临时文件 =====
 *.log
 npm-debug.log*

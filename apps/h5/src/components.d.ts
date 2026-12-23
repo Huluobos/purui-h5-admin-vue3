@@ -34,5 +34,6 @@ declare module 'vue' {
     VanRadio: typeof import('vant/es')['Radio']
     VanRadioGroup: typeof import('vant/es')['RadioGroup']
     VanTag: typeof import('vant/es')['Tag']
+    WechatQrcodeDialog: typeof import('./components/WechatQrcodeDialog.vue')['default']
   }
 }

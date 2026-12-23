@@ -7,8 +7,10 @@ import { createActivity, fetchActivityDetail, updateActivity } from '@/api/activ
 import { COMPONENT_OPTIONS, DEFAULT_LOGO_URL, LAST_SELECTED_USER_KEY } from '@/config'
 import { API_ERROR_CODES, ApiBusinessError } from '@/api/error'
 import { fetchUsers, searchUsers } from '@/api/users'
+import ImageUpload from '@/components/ImageUpload.vue'
 import { write } from '@/utils/storage'
 import { buildActivityFields } from '@/utils/marketing'
+import { toDateTimeInput, toIsoDateTime } from '@/utils/activity'
 import { useAuthStore } from '@/stores/auth'
 import type { ComponentId, CreateActivityPayload } from '@/types/marketing'
 import type { UserListItem } from '@/types/user'
@@ -20,8 +22,9 @@ import type { UserListItem } from '@/types/user'
  *   - 有参数 → 编辑模式：onMounted 拉取详情预填表单，提交调 updateActivity
  *   - 无参数 → 创建模式：默认回填上次营销人员，提交调 createActivity
  *
- * 表单字段：活动名称 / 营销人员 / 宣发 logo / 合作企业名称 / 合作企业 logo /
- *           活动人数预估 / 组件配置（勾选 + 必填）
+ * 表单字段：活动名称 / 营销人员 / 活动人数预估 / 活动开始时间 / 活动结束时间 /
+ *           宣发 logo / 合作企业名称 / 合作企业 logo / 组件配置（勾选 + 必填）
+ * 合作企业名称与合作企业 logo 二选一，名称优先级高于 logo；两者均未填时 H5 隐藏该展示位。
  *
  * 权限说明：营销人员（管理员以外的后台账号）只能为自己创建/编辑活动，
  * 服务端会强制覆盖 userId；此处也隐藏选择器并固定为当前登录人。
@@ -87,15 +90,21 @@ interface FormState {
   companyName: string
   /** 合作企业 logo（选填，图片 URL） */
   companyLogoUrl: string
-  /** 活动人数预估（选填，null 表示未填写） */
+  /** 活动人数预估（必填，非负整数） */
   expectedAudience: number | null
+  /** 活动开始时间（YYYY-MM-DD HH:mm:ss，必填） */
+  startTime: string
+  /** 活动结束时间（YYYY-MM-DD HH:mm:ss，必填） */
+  endTime: string
 }
 const form = reactive<FormState>({
   name: '',
   logoUrl: DEFAULT_LOGO_URL,
   companyName: '',
   companyLogoUrl: '',
-  expectedAudience: null
+  expectedAudience: null,
+  startTime: '',
+  endTime: ''
 })
 const selectedComponentIds = ref<ComponentId[]>([])
 const requiredMap = reactive<Partial<Record<ComponentId, boolean>>>({})
@@ -108,13 +117,33 @@ const formRules = {
   name: [
     { required: true, message: '请输入活动名称', trigger: 'blur' },
     { max: 100, message: '活动名称最多 100 个字符', trigger: 'blur' }
-  ]
+  ],
+  expectedAudience: [
+    { required: true, message: '请填写活动人数预估', trigger: 'blur' },
+    {
+      type: 'number',
+      min: 0,
+      max: 1000000,
+      message: '人数预估需为 0–1000000 的整数',
+      trigger: 'blur'
+    }
+  ],
+  startTime: [{ required: true, message: '请选择活动开始时间', trigger: 'change' }],
+  endTime: [{ required: true, message: '请选择活动结束时间', trigger: 'change' }]
 }
 const formRef = ref()
 
-/** 是否可以提交（活动名 + 营销人员 + 至少 1 个组件都选了） */
+/**
+ * 是否可以提交：
+ * 活动名 + 营销人员 + 人数预估 + 开始/结束时间 + 至少 1 个组件，全部填写后才可提交。
+ */
 const canSubmit = computed(() =>
-  Boolean(form.name.trim()) && Boolean(selectedUserId.value) && selectedComponentIds.value.length >= 1
+  Boolean(form.name.trim()) &&
+  Boolean(selectedUserId.value) &&
+  form.expectedAudience !== null &&
+  Boolean(form.startTime) &&
+  Boolean(form.endTime) &&
+  selectedComponentIds.value.length >= 1
 )
 
 /** 页面初始加载状态（编辑模式下需要先拉详情再展示表单） */
@@ -137,6 +166,8 @@ onMounted(async () => {
       form.companyName = detail.companyName || ''
       form.companyLogoUrl = detail.companyLogoUrl || ''
       form.expectedAudience = detail.expectedAudience ?? null
+      form.startTime = toDateTimeInput(detail.startTime)
+      form.endTime = toDateTimeInput(detail.endTime)
       selectedUserId.value = detail.userId
 
       // 确保所选营销人员在下拉选项中（后端返回的 userId 未必在全量列表里）
@@ -149,6 +180,7 @@ onMounted(async () => {
           name: detail.userName,
           role: 'user',
           isActive: true,
+          wechatQrcodeUrl: '',
           createdAt: detail.createdAt
         })
       }
@@ -200,6 +232,25 @@ async function handleSubmit(): Promise<void> {
       return
     }
 
+    if (form.expectedAudience === null) {
+      ElMessage.warning('请填写活动人数预估')
+      return
+    }
+    const startTime = toIsoDateTime(form.startTime)
+    const endTime = toIsoDateTime(form.endTime)
+    if (!startTime) {
+      ElMessage.warning(form.startTime ? '活动开始时间格式不正确' : '请选择活动开始时间')
+      return
+    }
+    if (!endTime) {
+      ElMessage.warning(form.endTime ? '活动结束时间格式不正确' : '请选择活动结束时间')
+      return
+    }
+    if (Date.parse(endTime) < Date.parse(startTime)) {
+      ElMessage.warning('活动结束时间不能早于开始时间')
+      return
+    }
+
     // 用纯函数把 UI 状态转换成后端需要的结构（顺便校验 componentId 不重复）
     const fields = buildActivityFields(selectedComponentIds.value as number[], requiredMap)
 
@@ -210,6 +261,8 @@ async function handleSubmit(): Promise<void> {
       companyName: form.companyName.trim(),
       companyLogoUrl: form.companyLogoUrl.trim(),
       expectedAudience: form.expectedAudience,
+      startTime,
+      endTime,
       fields
     }
 
@@ -296,47 +349,71 @@ function handleBack(): void {
           <el-input :model-value="authStore.displayName" disabled />
         </el-form-item>
 
-        <el-form-item label="宣发 Logo">
-          <el-input
-            v-model="form.logoUrl"
-            placeholder="图片 URL（如 https://cdn.example.com/logo.png）"
-            maxlength="500"
-            show-word-limit
-          />
-          <p class="form-hint">
-            已预填默认 Logo，H5 端活动未设置时会回退到该默认图。
-          </p>
-        </el-form-item>
-
-        <el-form-item label="合作企业名称">
-          <el-input
-            v-model="form.companyName"
-            placeholder="如 普瑞教育（选填）"
-            maxlength="200"
-            show-word-limit
-          />
-        </el-form-item>
-
-        <el-form-item label="合作企业 Logo">
-          <el-input
-            v-model="form.companyLogoUrl"
-            placeholder="图片 URL（选填，如 https://cdn.example.com/company.png）"
-            maxlength="500"
-            show-word-limit
-          />
-        </el-form-item>
-
-        <el-form-item label="活动人数预估">
+        <el-form-item label="活动人数预估" prop="expectedAudience" required>
           <el-input-number
             v-model="form.expectedAudience"
             :min="0"
             :max="1000000"
             :step="10"
             :controls="false"
-            placeholder="选填，如 200"
+            placeholder="必填，如 200"
             style="width: 200px"
           />
           <p class="form-hint">用于活动列表展示与投放预期参考，不影响实际提交量。</p>
+        </el-form-item>
+
+        <el-form-item label="活动开始时间" prop="startTime" required>
+          <el-date-picker
+            v-model="form.startTime"
+            type="datetime"
+            value-format="YYYY-MM-DD HH:mm:ss"
+            format="YYYY-MM-DD HH:mm:ss"
+            placeholder="如 2026-12-23 12:00:00"
+            clearable
+            style="width: 260px"
+          />
+          <p class="form-hint">未到开始时间时，H5 扫码将展示活动待开始提示。</p>
+        </el-form-item>
+
+        <el-form-item label="活动结束时间" prop="endTime" required>
+          <el-date-picker
+            v-model="form.endTime"
+            type="datetime"
+            value-format="YYYY-MM-DD HH:mm:ss"
+            format="YYYY-MM-DD HH:mm:ss"
+            placeholder="如 2026-12-31 18:00:00"
+            clearable
+            style="width: 260px"
+          />
+          <p class="form-hint">结束时间不能早于开始时间；到期后 H5 扫码将展示活动已结束提示。</p>
+        </el-form-item>
+
+        <el-form-item label="宣发 Logo">
+          <ImageUpload
+            v-model="form.logoUrl"
+            label="宣发 Logo"
+            tip="已预填默认 Logo，可上传更换；H5 端活动未设置时会回退到该默认图。"
+          />
+        </el-form-item>
+
+        <el-form-item label="合作企业名称">
+          <el-input
+            v-model="form.companyName"
+            placeholder="如 普瑞教育（与下方合作企业 Logo 二选一）"
+            maxlength="200"
+            show-word-limit
+          />
+          <p class="form-hint">
+            与「合作企业 Logo」只能填一个；若两者都填，H5 仅展示名称（名称优先级高于 Logo）。
+          </p>
+        </el-form-item>
+
+        <el-form-item label="合作企业 Logo">
+          <ImageUpload
+            v-model="form.companyLogoUrl"
+            label="合作企业 Logo"
+            tip="与「合作企业名称」只能填一个；未填名称时 H5 展示此处 Logo，两者均未填时 H5 隐藏合作企业展示位。"
+          />
         </el-form-item>
       </el-form>
     </section>

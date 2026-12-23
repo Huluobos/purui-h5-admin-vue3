@@ -1,6 +1,7 @@
 import { isConstraint } from '../db/pg-error'
 import {
   existsActiveMobile,
+  findAccessTokenByRequestId,
   findEntryByRequestId,
   insertEntriesBatch,
   insertEntry
@@ -32,6 +33,8 @@ export interface RequestMeta {
 export interface SubmitEntryResult {
   recordId: string
   submittedAt: string
+  /** H5 用户访问凭证，供验光识别接口鉴权 */
+  accessToken: string
 }
 
 // ===========================================================================
@@ -56,7 +59,8 @@ export async function submitEntry(
       { recordId: existing.recordId, requestId: input.requestId },
       '命中幂等键，返回已有提交记录'
     )
-    return { recordId: existing.recordId, submittedAt: existing.submittedAt }
+    const accessToken = (await findAccessTokenByRequestId(input.requestId)) ?? ''
+    return { recordId: existing.recordId, submittedAt: existing.submittedAt, accessToken }
   }
 
   if (await existsActiveMobile(input.mobile)) {
@@ -66,14 +70,19 @@ export async function submitEntry(
   try {
     const record = await insertEntry({ ...input, sourceIp: meta.ip, userAgent: meta.userAgent })
     logger.info({ recordId: record.recordId, channel: record.channel }, 'H5 表单提交成功')
-    return { recordId: record.recordId, submittedAt: record.submittedAt }
+    return {
+      recordId: record.recordId,
+      submittedAt: record.submittedAt,
+      accessToken: record.accessToken ?? ''
+    }
   } catch (error) {
     // 并发重复提交：同一个 requestId 同时到达
     if (isConstraint(error, 'entries_request_id_key')) {
       const record = await findEntryByRequestId(input.requestId)
       if (record) {
         logger.info({ recordId: record.recordId }, '并发重复请求，返回已有提交记录')
-        return { recordId: record.recordId, submittedAt: record.submittedAt }
+        const accessToken = (await findAccessTokenByRequestId(input.requestId)) ?? ''
+        return { recordId: record.recordId, submittedAt: record.submittedAt, accessToken }
       }
     }
     // 并发重复手机号：由「未删除记录手机号唯一」索引兜底
@@ -130,7 +139,13 @@ export async function submitBatch(
       { batchRequestId: input.requestId, count: personsWithRequestId.length },
       '批量提交命中幂等键，返回已有记录'
     )
-    return allExistsResults as SubmissionRecord[]
+    const tokens = await Promise.all(
+      personsWithRequestId.map((p) => findAccessTokenByRequestId(p.requestId))
+    )
+    return allExistsResults.map((record, index) => ({
+      ...(record as SubmissionRecord),
+      accessToken: tokens[index] ?? ''
+    }))
   }
 
   // 4. 手机号重复校验（已落库 + 本批次内部）
@@ -182,7 +197,14 @@ export async function submitBatch(
       const exists = results.filter((r): r is SubmissionRecord => r !== null)
       if (exists.length > 0) {
         logger.info({ batchRequestId: input.requestId }, '批量提交并发重复，返回已有记录')
-        return exists
+        const tokens = await Promise.all(
+          personsWithRequestId.map((p) => findAccessTokenByRequestId(p.requestId))
+        )
+        return results
+          .map((record, index): SubmissionRecord | null =>
+            record ? { ...record, accessToken: tokens[index] ?? '' } : null
+          )
+          .filter((r): r is SubmissionRecord => r !== null)
       }
     }
     // 并发重复手机号

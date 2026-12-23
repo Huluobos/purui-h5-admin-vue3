@@ -14,6 +14,7 @@ import type {
   AdminUser,
   CreateActivityInput
 } from '../types/domain'
+import { formatActivityTime, resolveActivityStatus } from '../utils/activity-status'
 import { ApiError, ErrorCode } from '../utils/errors'
 import { logger } from '../utils/logger'
 import { resolveScope } from '../utils/scope'
@@ -45,15 +46,20 @@ export async function getActivityList(
 
 /**
  * 软删除营销活动
+ * - 所有登录用户均可删除，但服务端按 DataScope 强制限定：营销人员只能删除自己创建的活动。
  * - 活动下还有未删除的提交记录时也允许删除（软删只是让活动从投放侧消失，
  *   历史 entries 记录保留作为审计证据）。
- * - 已删除或不存在时抛 ACTIVITY_NOT_FOUND (40402)。
+ * - 已删除、不存在或不在可见范围内时抛 ACTIVITY_NOT_FOUND (40402)。
  */
-export async function deleteActivity(activityId: string, context?: Context): Promise<void> {
+export async function deleteActivity(
+  activityId: string,
+  context?: Context,
+  admin?: AdminUser
+): Promise<void> {
   if (!/^\d+$/.test(activityId)) {
     throw new ApiError(ErrorCode.ACTIVITY_NOT_FOUND, '活动不存在')
   }
-  const ok = await softDeleteActivity(Number(activityId))
+  const ok = await softDeleteActivity(Number(activityId), resolveScope(admin))
   if (!ok) {
     throw new ApiError(ErrorCode.ACTIVITY_NOT_FOUND, '活动不存在或已删除')
   }
@@ -166,8 +172,9 @@ export async function updateActivity(
 // ===========================================================================
 
 /**
- * H5 批量提交时校验 activityId 是否存在，并返回活动的 user_id（营销人员），
- * 供 entries 表写入 marketing_user_id。
+ * H5 批量提交时校验活动是否存在、是否在有效时间范围内，
+ * 并返回活动的 user_id（营销人员）供 entries 表写入 marketing_user_id。
+ * 未开始 / 已过期均直接拒绝，防止绕过 H5 页面时间判断提交数据。
  */
 export async function resolveActivityForSubmit(
   activityId: string
@@ -179,5 +186,18 @@ export async function resolveActivityForSubmit(
   if (!activity) {
     throw new ApiError(ErrorCode.ACTIVITY_NOT_FOUND, '活动不存在或已关闭')
   }
-  return activity
+  const status = resolveActivityStatus(activity.startTime, activity.endTime)
+  if (status === 'pending') {
+    throw new ApiError(
+      ErrorCode.ACTIVITY_NOT_STARTED,
+      `活动尚未开始，开始时间：${formatActivityTime(new Date(activity.startTime!))}`
+    )
+  }
+  if (status === 'expired') {
+    throw new ApiError(
+      ErrorCode.ACTIVITY_EXPIRED,
+      `活动已结束，结束时间：${formatActivityTime(new Date(activity.endTime!))}`
+    )
+  }
+  return { id: activity.id, userId: activity.userId }
 }

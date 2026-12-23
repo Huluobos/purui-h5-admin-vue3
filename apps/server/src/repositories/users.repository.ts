@@ -40,6 +40,7 @@ type UserListRow = {
   username: string
   name: string
   is_active: boolean
+  wechat_qrcode_url: string
   last_login_at: Date | null
   created_at: Date
   deleted_at: Date | null
@@ -50,7 +51,7 @@ const AUTH_COLUMNS = 'id, username, password_hash, name, is_active, deleted_at'
 
 /** 用户列表 / 下拉选择使用的列（不含密码） */
 const USER_LIST_COLUMNS =
-  'id, username, name, is_active, last_login_at, created_at, deleted_at'
+  'id, username, name, is_active, wechat_qrcode_url, last_login_at, created_at, deleted_at'
 
 /** 转义 LIKE 通配符 */
 function escapeLike(value: string): string {
@@ -65,6 +66,7 @@ function mapUserRow(row: UserListRow) {
     name: row.name,
     role: row.username === 'admin' ? ('admin' as const) : ('user' as const),
     isActive: row.is_active,
+    wechatQrcodeUrl: row.wechat_qrcode_url ?? '',
     lastLoginAt: row.last_login_at ? row.last_login_at.toISOString() : undefined,
     createdAt: row.created_at.toISOString()
   }
@@ -202,12 +204,13 @@ export async function createUser(input: {
   username: string
   passwordHash: string
   name: string
+  wechatQrcodeUrl?: string
 }): Promise<number> {
   const { rows } = await pool.query<{ id: number }>(
-    `INSERT INTO users (username, password_hash, name, is_active)
-     VALUES ($1, $2, $3, TRUE)
+    `INSERT INTO users (username, password_hash, name, is_active, wechat_qrcode_url)
+     VALUES ($1, $2, $3, TRUE, $4)
      RETURNING id`,
-    [input.username, input.passwordHash, input.name]
+    [input.username, input.passwordHash, input.name, input.wechatQrcodeUrl ?? '']
   )
   return rows[0].id
 }
@@ -274,6 +277,17 @@ export async function updatePassword(id: number, passwordHash: string): Promise<
         SET password_hash = $1, updated_at = now()
       WHERE id = $2 AND deleted_at IS NULL`,
     [passwordHash, id]
+  )
+  return (result.rowCount ?? 0) > 0
+}
+
+/** 更新营销人员微信二维码地址（传空串可清除） */
+export async function updateWechatQrcode(id: number, url: string): Promise<boolean> {
+  const result = await pool.query(
+    `UPDATE users
+        SET wechat_qrcode_url = $1, updated_at = now()
+      WHERE id = $2 AND deleted_at IS NULL`,
+    [url, id]
   )
   return (result.rowCount ?? 0) > 0
 }

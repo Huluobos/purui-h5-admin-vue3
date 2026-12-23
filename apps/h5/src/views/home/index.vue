@@ -4,9 +4,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { getActivity, submitBatch } from '@/api/entry'
 import { isApiErrorWithCode } from '@/api/error'
 import BrandHeader from '@/components/BrandHeader.vue'
+import WechatQrcodeDialog from '@/components/WechatQrcodeDialog.vue'
 import { API_ERROR_CODES } from '@/types/api'
 import {
   createEmptyDraft,
+  type ActivityStatus,
   type ComponentId,
   type FormDraft,
   type MarketingActivity
@@ -15,6 +17,8 @@ import { getSubmitted, saveSubmitted } from '@/utils/submissionStore'
 import {
   buildPersons,
   createRequestId,
+  formatActivityTime,
+  resolveActivityStatus,
   type ValidationIssue
 } from '@/utils/entry'
 
@@ -38,10 +42,38 @@ const activityId = computed<string>(() => {
 
 /** 活动数据 */
 const activity = ref<MarketingActivity | null>(null)
+/** 活动状态（优先取后端下发值，未下发时按时间本地计算） */
+const activityStatus = ref<ActivityStatus>('ongoing')
 /** 页面状态 */
 const loading = ref(false)
 const loadError = ref('')
 const noActivity = computed(() => activityId.value === '')
+
+/** 引流咨询弹窗（未开始 / 已过期时使用，无需提交凭证） */
+const qrDialogVisible = ref(false)
+const consultType = ref('咨询医生')
+function openConsult(type: string): void {
+  consultType.value = type
+  qrDialogVisible.value = true
+}
+
+/** 未开始 / 已过期提示文案 */
+const statusNotice = computed(() => {
+  if (activityStatus.value === 'pending') {
+    const time = formatActivityTime(activity.value?.startTime)
+    return {
+      icon: 'clock-o',
+      title: '活动尚未开始',
+      desc: time ? `本次营销活动将于 ${time} 开始，暂不可填写报名信息。` : '本次营销活动尚未开始，暂不可填写报名信息。'
+    }
+  }
+  const time = formatActivityTime(activity.value?.endTime)
+  return {
+    icon: 'warning-o',
+    title: '活动已结束',
+    desc: time ? `本次营销活动已于 ${time} 结束，暂不可填写报名信息。` : '本次营销活动已结束，暂不可填写报名信息。'
+  }
+})
 
 /** 表单草稿 */
 const draft = ref<FormDraft>(createEmptyDraft())
@@ -58,10 +90,21 @@ const issues = ref<ValidationIssue[]>([])
 /** 加载活动数据 */
 async function loadActivity(): Promise<void> {
   if (!activityId.value) return
+  // 同一页面切换 activityId（或刷新）时先收起上一次的咨询弹窗
+  qrDialogVisible.value = false
   loading.value = true
   loadError.value = ''
   try {
     const act = await getActivity(activityId.value)
+
+    // 先判断活动时间状态：未开始 / 已过期直接展示提示与引流按钮，不进入表单，
+    // 也不走「已提交 → 成功页」的重复扫码逻辑。
+    const status = act.activityStatus ?? resolveActivityStatus(act.startTime, act.endTime)
+    activityStatus.value = status
+    if (status !== 'ongoing') {
+      activity.value = act
+      return
+    }
 
     // 如果后端返回 alreadySubmitted=true（或 mock 从 localStorage 判断出已提交），
     // 且本地能拿到上次提交的 summary，直接跳成功页（带 canResubmit 标记，成功页显示"再次提交"按钮）。
@@ -82,7 +125,13 @@ async function loadActivity(): Promise<void> {
     // 首次进入：正常渲染表单
     activity.value = act
   } catch (err) {
-    if (isApiErrorWithCode(err, API_ERROR_CODES.ACTIVITY_NOT_FOUND)) {
+    if (isApiErrorWithCode(err, API_ERROR_CODES.ACTIVITY_NOT_STARTED)) {
+      activityStatus.value = 'pending'
+      loadError.value = err instanceof Error ? err.message : '活动尚未开始'
+    } else if (isApiErrorWithCode(err, API_ERROR_CODES.ACTIVITY_EXPIRED)) {
+      activityStatus.value = 'expired'
+      loadError.value = err instanceof Error ? err.message : '活动已结束'
+    } else if (isApiErrorWithCode(err, API_ERROR_CODES.ACTIVITY_NOT_FOUND)) {
       loadError.value = '活动不存在或已关闭'
     } else {
       loadError.value = err instanceof Error ? err.message : '活动加载失败'
@@ -125,14 +174,18 @@ async function handleSubmit(): Promise<void> {
       persons
     })
     // 把 summary 存 sessionStorage，成功页从 query 读 summary
+    const parent = batch.find((p) => !p.isChild) ?? batch[0]
     const summary = {
       activityId: activity.value.id,
-      // 用户 id：取家长记录的 entries.id，供验光报告解读页关联
-      userId: batch.find((p) => !p.isChild)?.id ?? batch[0]?.id ?? 0,
+      // 用户 id：取家长记录的 entries.id（仅兼容旧记录）
+      userId: parent?.id ?? 0,
+      // 访问凭证：取家长记录的随机 token，供验光报告解读页鉴权
+      accessToken: parent?.accessToken ?? '',
       recordId: batch[0]?.recordId ?? '',
       submittedAt: batch[0]?.submittedAt ?? new Date().toISOString(),
       personCount: batch.length,
-      companyName: activity.value.companyName || activity.value.name,
+      companyName: activity.value.companyName,
+      companyLogoUrl: activity.value.companyLogoUrl,
       activityName: activity.value.name,
       logoUrl: activity.value.logoUrl,
       /** 批次幂等键，success 页"再次提交"时带回去 revoke */
@@ -195,10 +248,68 @@ async function handleSubmit(): Promise<void> {
         </section>
       </template>
 
+      <!-- 活动未开始 / 已过期：展示时间提示 + 三类咨询引流按钮 -->
+      <template v-else-if="activity && activityStatus !== 'ongoing'">
+        <section class="card header">
+          <BrandHeader
+            :subtitle="activity.companyName"
+            :company-logo="activity.companyLogoUrl"
+            :logo="activity.logoUrl"
+          />
+          <h1 class="header__title">{{ activity.name }}</h1>
+        </section>
+
+        <section class="card notice" :class="`notice--${activityStatus}`">
+          <div class="notice__icon-wrap">
+            <van-icon :name="statusNotice.icon" class="notice__icon" />
+          </div>
+          <h2 class="notice__title">{{ statusNotice.title }}</h2>
+          <p class="notice__desc">{{ statusNotice.desc }}</p>
+          <p class="notice__extra">如需了解近视手术、眼病或军警院校体检相关内容，可点击下方按钮咨询专业顾问。</p>
+        </section>
+
+        <section class="card actions">
+          <h2 class="actions__title">相关咨询</h2>
+          <p class="text-secondary mb-12">如需进一步咨询，可点击下方按钮：</p>
+          <div class="actions__grid">
+            <van-button
+              type="primary"
+              block
+              plain
+              class="mb-12"
+              @click="openConsult('近视手术咨询')"
+            >
+              近视手术咨询
+            </van-button>
+            <van-button
+              type="primary"
+              block
+              plain
+              class="mb-12"
+              @click="openConsult('眼病咨询')"
+            >
+              眼病咨询
+            </van-button>
+            <van-button
+              type="primary"
+              block
+              plain
+              @click="openConsult('军警院校体检咨询')"
+            >
+              军警院校体检咨询
+            </van-button>
+          </div>
+        </section>
+      </template>
+
       <!-- 活动内容 -->
       <template v-else-if="activity">
         <section class="card header">
-          <BrandHeader :subtitle="activity.companyName || activity.name" :logo="activity.logoUrl" />
+          <BrandHeader
+            :subtitle="activity.companyName"
+            :company-logo="activity.companyLogoUrl"
+            :logo="activity.logoUrl"
+          />
           <h1 class="header__title">{{ activity.name }}</h1>
         </section>
 
@@ -281,6 +392,13 @@ async function handleSubmit(): Promise<void> {
         </section>
       </template>
     </div>
+
+    <WechatQrcodeDialog
+      v-model:show="qrDialogVisible"
+      :qr-url="activity?.wechatQrcodeUrl || ''"
+      :marketer-name="activity?.marketerName || ''"
+      :consult-type="consultType"
+    />
   </div>
 </template>
 
@@ -367,5 +485,73 @@ async function handleSubmit(): Promise<void> {
   margin: 10px 0 6px;
   font-size: 16px;
   font-weight: 600;
+}
+
+/* ---- 未开始 / 已过期提示 ---- */
+.notice {
+  text-align: center;
+  padding: 22px 16px 18px;
+}
+
+.notice__icon-wrap {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #fff7e8;
+}
+
+.notice--expired .notice__icon-wrap {
+  background: #f2f3f5;
+}
+
+.notice__icon {
+  font-size: 30px;
+  color: var(--color-warning);
+}
+
+.notice--expired .notice__icon {
+  color: var(--color-text-secondary);
+}
+
+.notice__title {
+  margin: 0 0 6px;
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.notice__desc {
+  margin: 0 auto;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--color-text);
+  max-width: 280px;
+}
+
+.notice__extra {
+  margin: 10px auto 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+  max-width: 280px;
+}
+
+/* ---- 引流咨询按钮 ---- */
+.actions {
+  padding: 12px;
+}
+
+.actions__title {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.mb-12 {
+  margin-bottom: 12px;
 }
 </style>

@@ -13,19 +13,19 @@
 
 CREATE TABLE IF NOT EXISTS ocr_results (
   id            BIGSERIAL PRIMARY KEY,
-  /** 关联 entries.id（用户 id），必填 */
+  -- 关联 entries.id（用户 id），必填
   entry_id      BIGINT NOT NULL,
-  /** 冗余存 record_id，便于排查与后台按记录号查询 */
+  -- 冗余存 record_id，便于排查与后台按记录号查询
   record_id     VARCHAR(32) NOT NULL DEFAULT '',
-  /** 识别状态：success 成功 / need_review 低置信度待复核 */
+  -- 识别状态：success 成功 / need_review 低置信度待复核
   status        VARCHAR(16) NOT NULL DEFAULT 'success',
-  /** 结构化识别结果（含 right/left/pd/date 及置信度），后台 Popover 展示用 */
+  -- 结构化识别结果（含 right/left/pd/date 及置信度），后台 Popover 展示用
   result_json   JSONB NOT NULL,
-  /** 百度 OCR 原始返回（words_result + 坐标），便于日后重解析 */
+  -- 百度 OCR 原始返回（words_result + 坐标），便于日后重解析
   raw_json      JSONB,
-  /** 整体最低置信度，用于筛选需要复核的记录 */
+  -- 整体最低置信度，用于筛选需要复核的记录
   confidence    NUMERIC(5, 4),
-  /** 图片来源文件名（仅展示用，不存原图） */
+  -- 图片来源文件名（仅展示用，不存原图）
   image_name    VARCHAR(255) NOT NULL DEFAULT '',
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT ocr_results_status_check CHECK (status IN ('success', 'need_review'))

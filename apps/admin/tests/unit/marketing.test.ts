@@ -20,11 +20,13 @@
 
 import { describe, expect, it } from 'vitest'
 import { COMPONENT_DICT, COMPONENT_IDS } from '@/config'
+import { buildMyActivitiesQuery, getActivityStatus, toDateTimeInput, toIsoDateTime } from '@/utils/activity'
 import {
   activityDetailToFormState,
   buildActivityFields,
   buildActivityQrContentWithOrigin,
-  buildCreateActivityPayload
+  buildCreateActivityPayload,
+  buildDataQrContentWithOrigin
 } from '@/utils/marketing'
 
 // ===========================================================================
@@ -210,5 +212,82 @@ describe('buildCreateActivityPayload', () => {
     })
     expect(payload.logoUrl).toBe('')
     expect(payload.companyName).toBe('')
+  })
+})
+
+// ===========================================================================
+// 数据码 URL 携带随机访问凭证（P0-1 防枚举）
+// ===========================================================================
+
+describe('buildDataQrContentWithOrigin', () => {
+  const ORIGIN = 'https://huluobos.bond'
+  const TOKEN = 'a'.repeat(64)
+
+  it('数据码 URL 同时携带 activityId 与随机凭证 t', () => {
+    expect(buildDataQrContentWithOrigin('20', TOKEN, ORIGIN)).toBe(
+      `https://huluobos.bond/#/data?activityId=20&t=${TOKEN}`
+    )
+  })
+
+  it('凭证为空时不生成无保护的数据码', () => {
+    expect(buildDataQrContentWithOrigin('20', '', ORIGIN)).toBe('')
+    expect(buildDataQrContentWithOrigin('20', '   ', ORIGIN)).toBe('')
+  })
+
+  it('活动 ID 为空时不生成链接', () => {
+    expect(buildDataQrContentWithOrigin('', TOKEN, ORIGIN)).toBe('')
+  })
+})
+
+describe('getActivityStatus · 活动状态计算', () => {
+  const NOW = Date.parse('2026-12-23T12:00:00+08:00')
+  const START = '2026-12-23T10:00:00+08:00'
+  const END = '2026-12-24T10:00:00+08:00'
+
+  it('开始/结束时间均为空（存量活动）→ 正在进行', () => {
+    expect(getActivityStatus(null, null, NOW)).toBe('ongoing')
+  })
+
+  it('未到开始时间 → 待开始', () => {
+    expect(getActivityStatus('2026-12-24T00:00:00+08:00', null, NOW)).toBe('pending')
+  })
+
+  it('已过结束时间 → 已过期', () => {
+    expect(getActivityStatus(null, '2026-12-20T00:00:00+08:00', NOW)).toBe('expired')
+  })
+
+  it('处于开始与结束之间 → 正在进行', () => {
+    expect(getActivityStatus(START, END, NOW)).toBe('ongoing')
+  })
+
+  it('恰好等于开始时间算已开始，恰好等于结束时间算未过期', () => {
+    expect(getActivityStatus(START, START, START)).toBe('ongoing')
+    expect(getActivityStatus(START, END, END)).toBe('ongoing')
+  })
+})
+
+describe('活动时间输入转换', () => {
+  it('本地时间字符串 ↔ ISO 往返一致', () => {
+    const iso = toIsoDateTime('2026-12-23 12:00:00')
+    expect(iso).toBeTruthy()
+    expect(toDateTimeInput(iso)).toBe('2026-12-23 12:00:00')
+  })
+
+  it('空值 → null / 空串', () => {
+    expect(toIsoDateTime('')).toBeNull()
+    expect(toIsoDateTime(null)).toBeNull()
+    expect(toDateTimeInput(null)).toBe('')
+  })
+})
+
+describe('buildMyActivitiesQuery · 看板我的活动跳转参数', () => {
+  it('点击状态数量 → 带上对应的 activityStatus 筛选', () => {
+    expect(buildMyActivitiesQuery('pending')).toEqual({ activityStatus: 'pending' })
+    expect(buildMyActivitiesQuery('ongoing')).toEqual({ activityStatus: 'ongoing' })
+    expect(buildMyActivitiesQuery('expired')).toEqual({ activityStatus: 'expired' })
+  })
+
+  it('点击活动总数 → 不带状态筛选（全部活动）', () => {
+    expect(buildMyActivitiesQuery('')).toEqual({})
   })
 })

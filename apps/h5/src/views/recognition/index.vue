@@ -10,26 +10,26 @@ import type { EyeResult, OcrResultRecord, ReceiptResult } from '@/types/recognit
 import { getSubmitted, getLatestSubmitted } from '@/utils/submissionStore'
 import BrandHeader from '@/components/BrandHeader.vue'
 import RecognitionDetail from '@/components/RecognitionDetail.vue'
+import WechatQrcodeDialog from '@/components/WechatQrcodeDialog.vue'
 
 /**
  * 验光单识别页（从成功页"报告解读"按钮进入）
- * - 路由 query 带 userId（entries 表 id）与可选 activityId
+ * - 路由 query 带 accessToken（用户访问凭证）与可选 activityId
  * - 支持拍照/相册上传、重拍、查看历史识别记录
  * - 上传后同步等待结果（约 1-3 秒），低置信度提示重拍
  */
 const route = useRoute()
 const router = useRouter()
 
-/** 从路由 query 取用户 id（可能为空 / 0） */
-const queryUserId = computed<number>(() => {
-  const raw = (route.query.userId ?? route.query.userid) as string | undefined
-  const n = Number(raw)
-  return Number.isInteger(n) && n > 0 ? n : 0
+/** 从路由 query 取用户访问凭证（64 位十六进制随机串） */
+const queryAccessToken = computed<string>(() => {
+  const raw = (route.query.accessToken ?? route.query.accesstoken) as string | undefined
+  return raw && /^[0-9a-f]{64}$/.test(raw.trim()) ? raw.trim() : ''
 })
 const activityId = computed(() => (route.query.activityId as string) || '')
 
-/** 最终用户 id：query 优先，其次从 localStorage 按活动 / 最近一条恢复 */
-const userId = ref<number>(queryUserId.value)
+/** 最终用户凭证：query 优先，其次从 localStorage 按活动 / 最近一条恢复 */
+const accessToken = ref<string>(queryAccessToken.value)
 
 const brandName = ref('')
 const brandLogo = ref('')
@@ -46,18 +46,20 @@ const loadingHistory = ref(false)
 const showHistory = ref(false)
 /** 手风琴：当前展开的历史记录 id（null 表示全部收起） */
 const expandedHistoryId = ref<number | null>(null)
+/** 咨询医生二维码弹窗 */
+const qrDialogVisible = ref(false)
 
 /**
- * 恢复用户 id 与品牌信息：
- *   ① 路由 query.userId
+ * 恢复用户凭证与品牌信息：
+ *   ① 路由 query.accessToken
  *   ② localStorage 按 activityId
  *   ③ localStorage 最近一条
- * 这样即使重新扫码 / 页面刷新导致 query 丢失，也能拿到 userId 继续上传识别。
+ * 这样即使页面刷新导致 query 丢失，也能拿到凭证继续上传识别。
  */
 onMounted(() => {
   const stored = (activityId.value ? getSubmitted(activityId.value) : null) || getLatestSubmitted()
-  if (!userId.value && stored?.userId) {
-    userId.value = stored.userId
+  if (!accessToken.value && stored?.accessToken && /^[0-9a-f]{64}$/.test(stored.accessToken)) {
+    accessToken.value = stored.accessToken
   }
   // 品牌信息：优先 sessionStorage，其次 localStorage
   let brand: { companyName?: string; activityName?: string; logoUrl?: string } | null = null
@@ -70,13 +72,14 @@ onMounted(() => {
   brand = brand || stored
   brandName.value = brand?.companyName || brand?.activityName || '验光报告解读'
   brandLogo.value = brand?.logoUrl || ''
-  if (userId.value) void loadHistory()
+  if (accessToken.value) void loadHistory()
 })
 
 async function loadHistory(): Promise<void> {
+  if (!accessToken.value) return
   loadingHistory.value = true
   try {
-    history.value = await fetchRecognitionHistory(userId.value)
+    history.value = await fetchRecognitionHistory(accessToken.value)
   } catch {
     history.value = []
   } finally {
@@ -98,15 +101,15 @@ async function handleFileChange(event: Event): Promise<void> {
 
 async function runRecognize(file: File): Promise<void> {
   tip.value = ''
-  if (!userId.value) {
-    tip.value = '用户信息已失效，请重新扫码报名后再试'
+  if (!accessToken.value) {
+    tip.value = '用户凭证已失效，请重新扫码报名后再试'
     return
   }
   recognizing.value = true
   try {
     const base64 = await compressImageToBase64(file)
     const res = await recognizeReceipt({
-      userId: userId.value,
+      accessToken: accessToken.value,
       image: base64,
       imageName: file.name
     })
@@ -155,12 +158,12 @@ function resultSummary(eye: EyeResult | null): string {
         <BrandHeader :subtitle="brandName || '验光报告解读'" :logo="brandLogo" />
       </div>
 
-      <!-- 未携带用户 id -->
-      <template v-if="!userId">
+      <!-- 未携带有效用户凭证 -->
+      <template v-if="!accessToken">
         <section class="card empty">
           <van-icon name="warning-o" class="empty__icon" />
           <h2 class="empty__title">无法识别用户</h2>
-          <p class="text-secondary">请从提交成功页的"报告解读"按钮进入。</p>
+          <p class="text-secondary">请重新扫码提交后，从成功页的"报告解读"按钮进入。</p>
         </section>
       </template>
 
@@ -181,12 +184,20 @@ function resultSummary(eye: EyeResult | null): string {
 
           <div class="upload__actions">
             <van-button
-              :type="hasRecognized ? 'default' : 'primary'"
-              block
+              type="primary"
+              class="upload__btn"
               :loading="recognizing"
               @click="openPicker"
             >
               {{ recognizing ? '正在识别…' : (hasRecognized ? '重新上传' : '拍照 / 从相册选择') }}
+            </van-button>
+            <van-button
+              type="primary"
+              plain
+              class="upload__btn"
+              @click="qrDialogVisible = true"
+            >
+              咨询医生
             </van-button>
           </div>
 
@@ -242,6 +253,12 @@ function resultSummary(eye: EyeResult | null): string {
         </section>
       </template>
     </div>
+
+    <WechatQrcodeDialog
+      v-model:show="qrDialogVisible"
+      :access-token="accessToken"
+      consult-type="咨询医生"
+    />
   </div>
 </template>
 
@@ -261,7 +278,8 @@ function resultSummary(eye: EyeResult | null): string {
 .section-title { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
 .section-tip { margin: 0 0 14px; font-size: 12px; color: var(--color-text-secondary); line-height: 1.5; }
 .hidden-input { display: none; }
-.upload__actions { margin-top: 4px; }
+.upload__actions { display: flex; gap: 10px; margin-top: 4px; }
+.upload__btn { flex: 1; min-width: 0; padding: 0 8px; }
 .tip-error { margin: 12px 0 0; color: #ee0a24; font-size: 12px; line-height: 1.5; }
 .result__head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .result__head .section-title { margin: 0; }

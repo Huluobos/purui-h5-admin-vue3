@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { getActivityData } from '@/api/entry'
 import type { ActivityDataAnalysis } from '@/types/entry'
@@ -7,9 +7,10 @@ import { formatGenderLabel } from '@/types/entry'
 import { buildActivityDataCsv, defaultDataFilename, downloadCsv } from '@/utils/csv'
 
 /**
- * 活动数据码页面（/data?activityId=xxx）
+ * 活动数据码页面（/data?activityId=xxx&t=<随机凭证>）
  *
- * 面向合作企业：扫码进入后展示本场活动的签到获客数据分析，无需登录。
+ * 面向合作企业：扫码进入后展示本场活动的签到获客数据分析，无需登录，
+ * 但必须持有数据码链接里的随机访问凭证 t，防止遍历活动 ID 获取客户名单。
  * 分析项：
  *   1. 获客总数（提交人员总数）；
  *   2. 活动配置了孩子列表时，额外展示家长人数、孩子人数；
@@ -26,6 +27,12 @@ const route = useRoute()
 /** 从 query 读取活动 ID（同时兼容大小写 activityid） */
 const activityId = computed(() => {
   const raw = (route.query.activityId ?? route.query.activityid) as string | undefined
+  return (raw ?? '').trim()
+})
+
+/** 从 query 读取数据码访问凭证（不可猜测，随数据码二维码下发） */
+const dataToken = computed(() => {
+  const raw = route.query.t as string | undefined
   return (raw ?? '').trim()
 })
 
@@ -47,15 +54,15 @@ const genderColors: Record<string, string> = {
 }
 
 async function loadData(): Promise<void> {
-  if (!activityId.value) {
-    errorTip.value = '缺少活动参数，请重新扫描数据码'
+  if (!activityId.value || !dataToken.value) {
+    errorTip.value = '缺少活动参数或数据码已失效，请重新扫描数据码'
     loading.value = false
     return
   }
   loading.value = true
   errorTip.value = ''
   try {
-    data.value = await getActivityData(activityId.value)
+    data.value = await getActivityData(activityId.value, dataToken.value)
   } catch (err) {
     errorTip.value = err instanceof Error ? err.message : '数据加载失败，请稍后重试'
   } finally {
@@ -89,7 +96,9 @@ const visibleRecords = computed(() => (data.value?.records ?? []).slice(0, VISIB
 /** 是否有更多记录未展示（决定是否显示「如想查看更多请导出」提示） */
 const hasMoreRecords = computed(() => (data.value?.records.length ?? 0) > VISIBLE_RECORD_LIMIT)
 
-onMounted(loadData)
+// 监听 query 变化：同一页面从旧数据码切换到新数据码（仅 hash 参数不同）时
+// Vue 会复用组件实例，onMounted 只执行一次，必须靠 watch 重新加载数据。
+watch([activityId, dataToken], () => void loadData(), { immediate: true })
 </script>
 
 <template>
@@ -108,15 +117,15 @@ onMounted(loadData)
       </section>
 
       <template v-else-if="data">
-        <!-- 头部信息：合作企业 logo（若有）+ 合作企业名称 + 活动名称 + 活动时间 -->
+        <!-- 头部信息：合作企业名称优先 → 合作企业 logo → 均无则隐藏；活动名称 + 活动时间 -->
         <section class="card activity-card">
+          <p v-if="data.companyName" class="activity-card__company">{{ data.companyName }}</p>
           <img
-            v-if="data.companyLogoUrl"
+            v-else-if="data.companyLogoUrl"
             class="activity-card__logo"
             :src="data.companyLogoUrl"
             alt="合作企业 Logo"
           />
-          <p class="activity-card__company">{{ data.companyName || '合作企业' }}</p>
           <h1 class="activity-card__name">{{ data.activityName }}</h1>
           <p class="activity-card__time">
             活动时间：{{ formatActivityDate(data.activityTime) }}

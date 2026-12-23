@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { revokeBatch } from '@/api/entry'
 import BrandHeader from '@/components/BrandHeader.vue'
+import WechatQrcodeDialog from '@/components/WechatQrcodeDialog.vue'
 import { clearSubmitted, getLatestSubmitted, getSubmitted } from '@/utils/submissionStore'
 
 /**
@@ -11,6 +11,9 @@ import { clearSubmitted, getLatestSubmitted, getSubmitted } from '@/utils/submis
  * 两条进入路径：
  *   ① 用户首次提交 → home/index.vue 跳本页 → canResubmit=0（默认）→ 不显示"再次提交"
  *   ② 用户再次扫码 → home/index.vue 检测 alreadySubmitted → 跳本页 → canResubmit=1 → 显示"再次提交"按钮
+ *
+ * 「再次提交」业务含义：为另一位用户继续登记，因此只清本设备的本地提交摘要并跳回表单，
+ * 绝不软删已入库的提交记录（原记录需保留用于后台统计与后续服务）。
  */
 const route = useRoute()
 const router = useRouter()
@@ -18,12 +21,16 @@ const router = useRouter()
 interface SuccessSummary {
   /** 当前活动 ID（用于「再次提交」带回同个活动） */
   activityId?: string
-  /** 用户 id（entries 表行 id），报告解读页凭此关联验光单 */
+  /** 用户 id（entries 表行 id），仅兼容旧记录 */
   userId?: number
+  /** H5 用户访问凭证，报告解读页凭此鉴权 */
+  accessToken?: string
   recordId: string
   submittedAt: string
   personCount: number
   companyName: string
+  /** 合作企业 logo URL（仅 companyName 为空时展示） */
+  companyLogoUrl?: string
   activityName: string
   /** 宣发活动专属 logo URL（供 BrandHeader 使用） */
   logoUrl?: string
@@ -32,8 +39,16 @@ interface SuccessSummary {
 }
 
 const summary = ref<SuccessSummary | null>(null)
-/** 再次提交请求中：防重复点击 */
-const revoking = ref(false)
+/** 咨询二维码弹窗 */
+const qrDialogVisible = ref(false)
+const consultType = ref('咨询医生')
+const marketingAccessToken = computed(() => summary.value?.accessToken ?? '')
+
+/** 点击咨询按钮：按咨询类型弹出所属营销人员的微信二维码 */
+function openConsult(type: string): void {
+  consultType.value = type
+  qrDialogVisible.value = true
+}
 
 /** 是否显示"再次提交"按钮：仅重新扫码进来时 = 1 */
 const canResubmit = computed(() => route.query.canResubmit === '1')
@@ -90,46 +105,31 @@ const submittedAtText = computed(() => {
   return `${y}/${m}/${day}`
 })
 
-/**
- * 再次提交：
- * 1. 先调 revoke 接口让后端软删本批次记录（deleted_by=NULL 表示用户自删）；
- * 2. 清掉 localStorage 本地记录；
- * 3. 跳回同活动首页，用户可重新填写（手机号唯一约束不再命中已软删记录）。
- */
-/** 进入验光报告解读页，带上用户 id、记录编号与活动 id */
+/** 进入验光报告解读页，带上用户访问凭证、记录编号与活动 id */
 function goRecognition(): void {
   router.push({
     name: 'recognition',
     query: {
-      userId: String(summary.value?.userId ?? ''),
+      accessToken: summary.value?.accessToken ?? '',
       recordId: summary.value?.recordId ?? '',
       activityId: summary.value?.activityId ?? ''
     }
   })
 }
 
-async function handleResubmit(): Promise<void> {
+/**
+ * 再次提交：为另一位用户继续登记。
+ * 只清除本设备该活动的本地提交摘要，让首页重新渲染表单；
+ * 不调用任何后端删除接口，已提交记录完整保留。
+ */
+function handleResubmit(): void {
   const activityId = summary.value?.activityId
-  const batchRequestId = summary.value?.batchRequestId
-  if (!activityId) {
+  if (activityId) {
+    clearSubmitted(activityId)
+    router.replace({ path: '/', query: { activityId } })
+  } else {
     router.replace('/')
-    return
   }
-
-  revoking.value = true
-  try {
-    // 优先带 batchRequestId 调 revoke；如果老 summary 没存（历史遗留），忽略失败直接清本地
-    if (batchRequestId) {
-      await revokeBatch({ activityId, requestId: batchRequestId })
-    }
-  } catch {
-    // revoke 失败：可能已经撤过 / 网络问题，不阻断用户重试
-  } finally {
-    revoking.value = false
-  }
-
-  clearSubmitted(activityId)
-  router.replace({ path: '/', query: { activityId } })
 }
 </script>
 
@@ -138,7 +138,8 @@ async function handleResubmit(): Promise<void> {
     <div class="page">
       <div class="card header">
         <BrandHeader
-          :subtitle="summary?.companyName || summary?.activityName || '信息提交'"
+          :subtitle="summary?.companyName || ''"
+          :company-logo="summary?.companyLogoUrl || ''"
           :logo="summary?.logoUrl || ''"
         />
       </div>
@@ -185,7 +186,7 @@ async function handleResubmit(): Promise<void> {
           <van-button plain block @click="handleResubmit">再次提交</van-button>
         </section>
 
-        <!-- 四个咨询按钮占位：暂不绑定事件，待后端对接后接入 -->
+        <!-- 后续咨询：报告解读 + 三类专属咨询（弹出营销人员微信二维码） -->
         <section class="card actions">
           <h2 class="actions__title">后续咨询</h2>
           <p class="text-secondary mb-12">如需进一步咨询，可点击下方按钮：</p>
@@ -194,20 +195,42 @@ async function handleResubmit(): Promise<void> {
             <van-button type="primary" block class="mb-12" @click="goRecognition">
               报告解读
             </van-button>
-            <van-button type="primary" block plain class="mb-12" disabled>
+            <van-button
+              type="primary"
+              block
+              plain
+              class="mb-12"
+              @click="openConsult('近视手术咨询')"
+            >
               近视手术咨询
             </van-button>
-            <van-button type="primary" block plain class="mb-12" disabled>
+            <van-button
+              type="primary"
+              block
+              plain
+              class="mb-12"
+              @click="openConsult('眼病咨询')"
+            >
               眼病咨询
             </van-button>
-            <van-button type="primary" block plain disabled>
+            <van-button
+              type="primary"
+              block
+              plain
+              @click="openConsult('军警院校体检咨询')"
+            >
               军警院校体检咨询
             </van-button>
           </div>
-          <p class="actions__tip text-secondary mt-12">功能上线中，敬请期待。</p>
         </section>
       </template>
     </div>
+
+    <WechatQrcodeDialog
+      v-model:show="qrDialogVisible"
+      :access-token="marketingAccessToken"
+      :consult-type="consultType"
+    />
   </div>
 </template>
 
@@ -316,10 +339,6 @@ async function handleResubmit(): Promise<void> {
 
 .mb-12 {
   margin-bottom: 12px;
-}
-
-.mt-12 {
-  margin-top: 12px;
 }
 
 .empty {

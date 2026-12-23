@@ -3,8 +3,10 @@ import type { PageResult } from '@/types/api'
 import type {
   ActivityDetail,
   ActivityListItem,
+  ActivityStatus,
   ComponentId,
-  CreateActivityPayload
+  CreateActivityPayload,
+  MyActivityCounts
 } from '@/types/marketing'
 import type { CreateUserPayload, UserListItem } from '@/types/user'
 import type {
@@ -20,6 +22,7 @@ import type {
 import { appConfig } from '@/config'
 import { buildSubmissionCsv, defaultExportFilename } from '@/utils/csv'
 import { toDateKey } from '@/utils/format'
+import { getActivityStatus } from '@/utils/activity'
 import { API_ERROR_CODES, ApiBusinessError } from './error'
 
 /**
@@ -139,7 +142,7 @@ const MOCK_ACCOUNTS: MockAccount[] = [
  * 与 MOCK_ACCOUNTS 区分：后者只负责登录验证；
  * MOCK_USERS 覆盖 admin / viewer 再加上几个演示用的营销人员账号。
  */
-const MOCK_USERS: UserListItem[] = [
+const MOCK_USERS: UserListItem[] = ([
   {
     id: '1',
     username: 'admin',
@@ -184,13 +187,13 @@ const MOCK_USERS: UserListItem[] = [
     isActive: true,
     createdAt: '2026-10-15T00:00:00.000Z'
   }
-]
+] as Array<Omit<UserListItem, 'wechatQrcodeUrl'>>).map((u) => ({ ...u, wechatQrcodeUrl: '' }))
 
 /**
  * 模拟营销活动池
  * 预置 3 条不同营销人员 + 不同组件配置的活动，便于演示二维码查看和列表浏览。
  */
-let nextActivityId = 10 // 预置 3 条活动后，从 10 开始自增
+let nextActivityId = 12 // 预置 5 条活动后，从 12 开始自增
 const mockActivities: ActivityDetail[] = [
   {
     id: '1',
@@ -201,6 +204,9 @@ const mockActivities: ActivityDetail[] = [
     companyName: '普瑞教育',
     companyLogoUrl: 'https://cdn.example.com/company-purui.png',
     expectedAudience: 200,
+    startTime: null,
+    endTime: null,
+    activityStatus: 'ongoing',
     createdAt: '2026-11-10T09:00:00.000Z',
     updatedAt: '2026-12-01T14:00:00.000Z',
     fields: [
@@ -220,6 +226,9 @@ const mockActivities: ActivityDetail[] = [
     companyName: '普瑞教育·武汉分校',
     companyLogoUrl: '',
     expectedAudience: null,
+    startTime: null,
+    endTime: null,
+    activityStatus: 'ongoing',
     createdAt: '2026-12-01T10:30:00.000Z',
     updatedAt: '2026-12-10T16:12:00.000Z',
     fields: [
@@ -236,12 +245,53 @@ const mockActivities: ActivityDetail[] = [
     companyName: '',
     companyLogoUrl: '',
     expectedAudience: 50,
+    startTime: null,
+    endTime: null,
+    activityStatus: 'ongoing',
     createdAt: '2026-12-12T12:00:00.000Z',
     updatedAt: '2026-12-12T12:00:00.000Z',
     fields: [
       { id: '1', componentId: 1 as ComponentId, isRequired: true },
       { id: '2', componentId: 3 as ComponentId, isRequired: true },
       { id: '3', componentId: 10 as ComponentId, isRequired: true }
+    ]
+  },
+  {
+    id: '4',
+    name: '2027寒假近视防控宣讲（待开始）',
+    userId: '3',
+    userName: '张三',
+    logoUrl: '',
+    companyName: '普瑞眼科',
+    companyLogoUrl: '',
+    expectedAudience: 120,
+    startTime: new Date(Date.now() + 2 * 24 * 3600 * 1000).toISOString(),
+    endTime: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(),
+    activityStatus: 'pending',
+    createdAt: '2026-12-20T08:00:00.000Z',
+    updatedAt: '2026-12-20T08:00:00.000Z',
+    fields: [
+      { id: '1', componentId: 1 as ComponentId, isRequired: true },
+      { id: '2', componentId: 3 as ComponentId, isRequired: true }
+    ]
+  },
+  {
+    id: '5',
+    name: '秋季校园筛查活动（已过期）',
+    userId: '4',
+    userName: '李四',
+    logoUrl: '',
+    companyName: '普瑞教育·武汉分校',
+    companyLogoUrl: '',
+    expectedAudience: 80,
+    startTime: new Date(Date.now() - 40 * 24 * 3600 * 1000).toISOString(),
+    endTime: new Date(Date.now() - 10 * 24 * 3600 * 1000).toISOString(),
+    activityStatus: 'expired',
+    createdAt: '2026-11-01T08:00:00.000Z',
+    updatedAt: '2026-11-01T08:00:00.000Z',
+    fields: [
+      { id: '1', componentId: 1 as ComponentId, isRequired: true },
+      { id: '2', componentId: 3 as ComponentId, isRequired: true }
     ]
   }
 ]
@@ -458,6 +508,58 @@ export const mockApi = {
     return buildMarketerStats()
   },
 
+  /** 模拟「我的活动」数量统计（按当前模拟登录用户过滤） */
+  async myActivityCounts(): Promise<MyActivityCounts> {
+    await delay(200)
+    const mine = mockActivities.filter((a) => !currentUser || a.userId === currentUser.id)
+    const counts: MyActivityCounts = { total: mine.length, pending: 0, ongoing: 0, expired: 0 }
+    for (const activity of mine) {
+      counts[getActivityStatus(activity.startTime, activity.endTime)]++
+    }
+    return counts
+  },
+
+  /** 模拟看板活动分页列表（按开始时间距当前远近排序） */
+  async activityStatusList(
+    status: 'pending' | 'ongoing',
+    page: number,
+    pageSize: number
+  ): Promise<PageResult<ActivityListItem>> {
+    await delay(200)
+    const now = Date.now()
+    const filtered = mockActivities
+      .filter((a) => getActivityStatus(a.startTime, a.endTime) === status)
+      .sort((a, b) => {
+        if (!a.startTime && !b.startTime) return Number(a.id) - Number(b.id)
+        if (!a.startTime) return 1
+        if (!b.startTime) return -1
+        const distanceA = Math.abs(Date.parse(a.startTime) - now)
+        const distanceB = Math.abs(Date.parse(b.startTime) - now)
+        return distanceA - distanceB || Number(a.id) - Number(b.id)
+      })
+      .map((a) => ({
+        id: a.id,
+        name: a.name,
+        userId: a.userId,
+        userName: a.userName,
+        logoUrl: a.logoUrl,
+        companyName: a.companyName,
+        companyLogoUrl: a.companyLogoUrl,
+        expectedAudience: a.expectedAudience,
+        startTime: a.startTime,
+        endTime: a.endTime,
+        activityStatus: getActivityStatus(a.startTime, a.endTime),
+        createdAt: a.createdAt,
+        updatedAt: a.updatedAt
+      }))
+    return {
+      list: filtered.slice((page - 1) * pageSize, page * pageSize),
+      total: filtered.length,
+      page,
+      pageSize
+    }
+  },
+
   /** 模拟 CSV 导出：按当前筛选条件导出全量数据，而非仅当前页 */
   async exportCsv(filter: SubmissionFilter): Promise<{ blob: Blob; filename: string }> {
     await delay(400)
@@ -472,10 +574,11 @@ export const mockApi = {
   // =========================================================================
 
   /** 模拟活动列表 */
-  async listActivities(): Promise<ActivityListItem[]> {
+  async listActivities(query: { activityStatus?: ActivityStatus } = {}): Promise<ActivityListItem[]> {
     await delay(180)
     // 列表项只含主表字段（不含 fields），按创建时间倒序
     return [...mockActivities]
+      .filter((a) => !query.activityStatus || getActivityStatus(a.startTime, a.endTime) === query.activityStatus)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((a) => ({
         id: a.id,
@@ -486,6 +589,9 @@ export const mockApi = {
         companyName: a.companyName,
         companyLogoUrl: a.companyLogoUrl,
         expectedAudience: a.expectedAudience,
+        startTime: a.startTime,
+        endTime: a.endTime,
+        activityStatus: getActivityStatus(a.startTime, a.endTime),
         createdAt: a.createdAt,
         updatedAt: a.updatedAt
       }))
@@ -521,6 +627,9 @@ export const mockApi = {
       companyName: payload.companyName || '',
       companyLogoUrl: payload.companyLogoUrl || '',
       expectedAudience: payload.expectedAudience ?? null,
+      startTime: payload.startTime ?? null,
+      endTime: payload.endTime ?? null,
+      activityStatus: getActivityStatus(payload.startTime, payload.endTime),
       createdAt: now,
       updatedAt: now,
       fields: payload.fields.map((f, idx) => ({
@@ -555,6 +664,11 @@ export const mockApi = {
       userName: user.name,
       logoUrl: payload.logoUrl || '',
       companyName: payload.companyName || '',
+      companyLogoUrl: payload.companyLogoUrl || '',
+      expectedAudience: payload.expectedAudience ?? null,
+      startTime: payload.startTime ?? null,
+      endTime: payload.endTime ?? null,
+      activityStatus: getActivityStatus(payload.startTime, payload.endTime),
       updatedAt: now,
       // 组件副表：按 payload.fields 重写（复用原字段 id 会更贴近真实后端，
       // 这里简化处理：更新时从 1 开始自增，真实后端可保留原 id）
@@ -629,6 +743,7 @@ export const mockApi = {
       name: payload.name,
       role: 'user',
       isActive: true,
+      wechatQrcodeUrl: '',
       createdAt: now
     }
     MOCK_USERS.push(newUser)
@@ -678,5 +793,30 @@ export const mockApi = {
     // mock 不做哈希存储，只在控制台记录一下，实际 MOCK_ACCOUNTS 里密码也同步更新
     const account = MOCK_ACCOUNTS.find((a) => a.username === 'admin')
     if (account) account.password = newPassword
+  },
+
+  /** 模拟图片上传：生成本地预览地址，不落盘 */
+  async uploadImage(file: File): Promise<{ url: string; filename: string; size: number; mimeType: string }> {
+    await delay(200)
+    return {
+      url: URL.createObjectURL(file),
+      filename: file.name,
+      size: file.size,
+      mimeType: file.type
+    }
+  },
+
+  /** 模拟编辑营销人员微信二维码 */
+  async updateUserWechatQrcode(id: string, wechatQrcodeUrl: string): Promise<UserListItem> {
+    await delay(240)
+    if (currentUser?.username !== 'admin') {
+      throw new ApiBusinessError(API_ERROR_CODES.FORBIDDEN, '当前账号无权限执行该操作')
+    }
+    const target = MOCK_USERS.find((u) => u.id === id)
+    if (!target) {
+      throw new ApiBusinessError(API_ERROR_CODES.RECORD_NOT_FOUND, '用户不存在或已被删除')
+    }
+    target.wechatQrcodeUrl = wechatQrcodeUrl
+    return { ...target }
   }
 }

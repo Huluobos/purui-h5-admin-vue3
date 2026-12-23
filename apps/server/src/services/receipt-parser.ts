@@ -141,11 +141,13 @@ function firstNumber(text: string): number | null {
 /**
  * 解析一行屈光度数值：匹配
  *   "+ 1.75 - 0.00 0 8" / "<+ 2.00 - 0.25 73>" / "- 5.50 - 0.50 54"
+ *   "-3.25-2.25 5" / "-2.00-2.75174"（高精度 OCR 常把三列连写）
  * 返回 s / c / a；轴位是 0-180 的整数，行尾的置信度数字会被忽略。
  */
 function parsePowerLine(text: string): { s: number; c: number; a: number } | null {
   const t = normalize(text)
-  const m = t.match(/([+-])\s*(\d+\.\d{1,2})\s+([+-])\s*(\d+\.\d{1,2})\s+(\d{1,3})(?:\s+\d)?/)
+  // 列间空白可有可无：\s* 同时兼容分行词条、连写 "-3.25-2.25" 与轴位粘连 "-2.75174"
+  const m = t.match(/([+-])\s*(\d+\.\d{1,2})\s*([+-])\s*(\d+\.\d{1,2})\s*(\d{1,3})(?:\s+\d)?/)
   if (!m) return null
   const s = Number(`${m[1]}${m[2]}`)
   const c = Number(`${m[3]}${m[4]}`)
@@ -258,7 +260,8 @@ function parseEye(lines: OcrLine[], startIdx: number, endIdx: number): EyeResult
 /** 解析 AM/PM 时间，转成 24 小时制 HH:mm */
 function parseTimeLine(text: string): string | null {
   const t = normalize(text)
-  const meridiem = t.match(/\b(AM|PM)\s*(\d{1,2}):(\d{2})\b/i)
+  // 高精度 OCR 偶见 "PM 02： 00"（全角冒号由 normalize 转半角，冒号后带空格）
+  const meridiem = t.match(/\b(AM|PM)\s*(\d{1,2})\s*:\s*(\d{2})\b/i)
   if (meridiem) {
     let hour = Number(meridiem[2])
     const minute = meridiem[3]
@@ -266,7 +269,7 @@ function parseTimeLine(text: string): string | null {
     if (/^AM$/i.test(meridiem[1]) && hour === 12) hour = 0
     return `${String(hour).padStart(2, '0')}:${minute}`
   }
-  const plain = t.match(/\b(\d{1,2}):(\d{2})\b/)
+  const plain = t.match(/\b(\d{1,2})\s*:\s*(\d{2})\b/)
   return plain ? `${plain[1].padStart(2, '0')}:${plain[2]}` : null
 }
 
@@ -323,8 +326,10 @@ export function parseReceipt(ocr: OcrResult): ParseOutcome {
   let leftIdx = -1
   for (let i = 0; i < lines.length; i++) {
     const t = normalize(lines[i].text)
-    if (rightIdx < 0 && /^<\s*R\s*>/i.test(t)) rightIdx = i
-    if (leftIdx < 0 && /^<\s*L\s*>/i.test(t)) leftIdx = i
+    // 不要求 <R>/<L> 在行首：高精度 OCR 常把相邻列的字母并进同一行
+    // （如 "A <L> C A"），行首锚定会漏掉左眼定位。
+    if (rightIdx < 0 && /<\s*R\s*>/i.test(t)) rightIdx = i
+    if (leftIdx < 0 && /<\s*L\s*>/i.test(t)) leftIdx = i
 
     if (!result.pd) {
       // 样张里 PD 常见 60.0 / 65.5 / 68.5，必须保留小数

@@ -19,7 +19,9 @@ import TrendChart from '@/components/TrendChart.vue'
 import { appConfig } from '@/config'
 import { useAuthStore } from '@/stores/auth'
 import { useDashboardStore } from '@/stores/dashboard'
-import { formatDateTime, toDateKey } from '@/utils/format'
+import type { ActivityStatus } from '@/types/marketing'
+import { buildMyActivitiesQuery } from '@/utils/activity'
+import { formatDateTime } from '@/utils/format'
 
 /**
  * 数据看板
@@ -28,13 +30,24 @@ import { formatDateTime, toDateKey } from '@/utils/format'
  *   - 营销人员只能看到自己名下的提交记录与活动；
  *   - 管理员看到全量数据，并额外可见两个营销人员维度柱状图。
  *
- * 展示内容：累计/今日/今日扫码/活动数等指标卡 + 提交趋势 + 性别分布，
+ * 展示内容：累计/今日/今日扫码/活动数等指标卡 + 活动分析模块 + 提交趋势 + 性别分布，
  * 加上（仅管理员）营销人员获客统计与营销人员活动数量统计两个柱状图。
+ *
+ * 活动分析模块按角色分流：
+ *   - 营销人员：「我的活动」总数量 / 待开始 / 已过期 / 正在进行，点击数量跳转到营销活动页并带上对应状态筛选；
+ *   - 管理员：待开始活动、正在进行活动两个总数卡片，点击数量跳转到营销活动页并带上对应状态筛选。
  */
 const router = useRouter()
 const authStore = useAuthStore()
 const dashboardStore = useDashboardStore()
-const { overview: stats, todayScan, marketerStats, loading } = storeToRefs(dashboardStore)
+const {
+  overview: stats,
+  todayScan,
+  marketerStats,
+  myActivityCounts,
+  adminActivityTotals,
+  loading
+} = storeToRefs(dashboardStore)
 
 const updatedAt = ref('')
 
@@ -47,7 +60,7 @@ const latestText = computed(() => {
   return value ? formatDateTime(value).slice(5, 16) : '-'
 })
 
-/** 加载看板数据（统计与当日扫码并行请求） */
+/** 加载看板数据（统计与活动数量按角色并行请求） */
 async function refresh(): Promise<void> {
   try {
     await dashboardStore.load()
@@ -60,15 +73,13 @@ async function refresh(): Promise<void> {
 onMounted(refresh)
 
 /**
- * 查看今日扫码明细
- * 直接把「提交日期=今天」带到列表页，
- * 列表的 total 与指标卡数量使用同一口径，点击后可以直接核对。
+ * 活动数量卡片点击：跳转营销活动页并按对应状态筛选。
+ * status 为空表示点击「活动总数」，展示全部活动。
  */
-function goTodayScan(): void {
-  const date = todayScan.value?.date ?? toDateKey(new Date())
+function goActivitiesByStatus(status: ActivityStatus | ''): void {
   router.push({
-    name: 'submissions',
-    query: { startDate: date, endDate: date }
+    name: 'activities',
+    query: buildMyActivitiesQuery(status)
   })
 }
 </script>
@@ -94,14 +105,12 @@ function goTodayScan(): void {
       <StatCard label="今日新增" :value="stats?.today ?? '-'" hint="按自然日统计" accent="#36cfc9">
         <template #icon><el-icon><Calendar /></el-icon></template>
       </StatCard>
-      <!-- 当日扫码：点击后跳转列表，并按相同口径（提交日期=今天）筛选 -->
+      <!-- 当日扫码：仅展示数量，不做路由跳转 -->
       <StatCard
         label="今日扫码"
         :value="todayScan?.count ?? '-'"
-        hint="点击查看今日扫码明细"
+        hint="当日扫码提交数"
         accent="#409eff"
-        clickable
-        @click="goTodayScan"
       >
         <template #icon><el-icon><FullScreen /></el-icon></template>
       </StatCard>
@@ -124,6 +133,91 @@ function goTodayScan(): void {
       <StatCard label="最新提交" :value="latestText" hint="最近一条记录的提交时间" accent="#eb2f96">
         <template #icon><el-icon><Clock /></el-icon></template>
       </StatCard>
+    </section>
+
+    <!-- 活动分析：营销人员看「我的活动」，管理员看待开始 / 正在进行总数卡片 -->
+    <section v-if="!authStore.isAdmin" class="panel my-activities">
+      <header class="panel__header">
+        <div>
+          <h2 class="panel__title">我的活动</h2>
+          <p class="panel__desc">仅统计您名下的活动，点击数量可查看对应状态的活动列表</p>
+        </div>
+        <el-tag effect="plain" size="small">活动分析</el-tag>
+      </header>
+      <div class="my-activities__grid">
+        <StatCard
+          label="活动总数"
+          :value="myActivityCounts?.total ?? '-'"
+          hint="点击查看全部活动"
+          accent="#1989fa"
+          clickable
+          @click="goActivitiesByStatus('')"
+        >
+          <template #icon><el-icon><Promotion /></el-icon></template>
+        </StatCard>
+        <StatCard
+          label="待开始"
+          :value="myActivityCounts?.pending ?? '-'"
+          hint="点击查看待开始活动"
+          accent="#faad14"
+          clickable
+          @click="goActivitiesByStatus('pending')"
+        >
+          <template #icon><el-icon><Clock /></el-icon></template>
+        </StatCard>
+        <StatCard
+          label="已过期"
+          :value="myActivityCounts?.expired ?? '-'"
+          hint="点击查看已过期活动"
+          accent="#8c8c8c"
+          clickable
+          @click="goActivitiesByStatus('expired')"
+        >
+          <template #icon><el-icon><Calendar /></el-icon></template>
+        </StatCard>
+        <StatCard
+          label="正在进行"
+          :value="myActivityCounts?.ongoing ?? '-'"
+          hint="点击查看正在进行活动"
+          accent="#52c41a"
+          clickable
+          @click="goActivitiesByStatus('ongoing')"
+        >
+          <template #icon><el-icon><TrendCharts /></el-icon></template>
+        </StatCard>
+      </div>
+    </section>
+
+    <section v-else class="panel my-activities">
+      <header class="panel__header">
+        <div>
+          <h2 class="panel__title">活动分析</h2>
+          <p class="panel__desc">仅展示活动总数，点击数量可查看对应状态的活动列表</p>
+        </div>
+        <el-tag effect="plain" size="small">管理员</el-tag>
+      </header>
+      <div class="my-activities__grid">
+        <StatCard
+          label="待开始活动"
+          :value="adminActivityTotals?.pending ?? '-'"
+          hint="点击查看待开始活动"
+          accent="#faad14"
+          clickable
+          @click="goActivitiesByStatus('pending')"
+        >
+          <template #icon><el-icon><Clock /></el-icon></template>
+        </StatCard>
+        <StatCard
+          label="正在进行活动"
+          :value="adminActivityTotals?.ongoing ?? '-'"
+          hint="点击查看正在进行活动"
+          accent="#52c41a"
+          clickable
+          @click="goActivitiesByStatus('ongoing')"
+        >
+          <template #icon><el-icon><TrendCharts /></el-icon></template>
+        </StatCard>
+      </div>
     </section>
 
     <!-- 趋势 + 性别分布 -->
@@ -203,6 +297,12 @@ function goTodayScan(): void {
 /* 图表网格内的面板由网格控制外边距 */
 .chart-grid .panel {
   margin-bottom: 0;
+}
+
+.my-activities__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 16px;
 }
 
 @media (max-width: 1100px) {

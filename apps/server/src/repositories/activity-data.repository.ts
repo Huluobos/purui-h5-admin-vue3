@@ -11,7 +11,9 @@ import type {
  *
  * 与看板统计的区别：
  *   - 看板按登录角色（DataScope）限定可见范围；
- *   - 数据码是公开二维码，按 activityId 读取「单场活动」的获客数据，不做登录鉴权。
+ *   - 数据码是公开二维码，客户无需登录，但必须持有数据码链接中携带的
+ *     data_token（不可猜测的随机凭证），按 activityId + data_token 双重校验，
+ *     杜绝通过自增 activityId 遍历他人获客数据（姓名/手机号）。
  *
  * 统计口径：
  *   - 只统计未删除（deleted_at IS NULL）的提交记录；
@@ -58,18 +60,22 @@ interface RecordRow {
  * 读取单场活动的获客数据分析
  *
  * @param activityId 营销活动 ID（数字）
- * @returns 分析结果；活动不存在或已删除时返回 null（由 service 抛 40402）
+ * @param dataToken  数据码链接携带的访问凭证（与活动 data_token 列比对）
+ * @returns 分析结果；活动不存在、已删除或凭证不匹配时返回 null
  */
-export async function loadActivityData(activityId: number): Promise<ActivityDataAnalysis | null> {
-  // 1) 活动元信息（必须未删除）
+export async function loadActivityData(
+  activityId: number,
+  dataToken: string
+): Promise<ActivityDataAnalysis | null> {
+  // 1) 活动元信息（必须未删除且 data_token 匹配）
   //    只 SELECT 对外可展示字段：活动名、合作企业名、合作企业 logo、活动时间。
-  //    刻意不返回 logo_url（宣发 logo）、user_id（营销人员）等内部字段。
+  //    刻意不返回 logo_url（宣发 logo）、user_id（营销人员）、data_token 等内部字段。
   const metaResult = await pool.query<ActivityMetaRow>(
     `SELECT id, name, company_name, company_logo_url, created_at
        FROM marketing_activities
-      WHERE id = $1 AND deleted_at IS NULL
+      WHERE id = $1 AND data_token = $2 AND deleted_at IS NULL
       LIMIT 1`,
-    [activityId]
+    [activityId, dataToken]
   )
   const meta = metaResult.rows[0]
   if (!meta) return null

@@ -248,6 +248,9 @@ async function main(): Promise<void> {
       userId: '1', // admin 用户
       logoUrl: '',
       companyName: '测试企业',
+      expectedAudience: 200,
+      startTime: new Date(Date.now() - 3600_000).toISOString(),
+      endTime: new Date(Date.now() + 10 * 86400_000).toISOString(),
       fields: [
         { componentId: 1, isRequired: true },
         { componentId: 3, isRequired: true },

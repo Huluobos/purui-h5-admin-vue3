@@ -61,6 +61,8 @@ type EntryRow = {
   channel: string
   scene: string
   request_id: string
+  /** H5 用户访问凭证（仅提交响应返回，后台列表不对外下发） */
+  access_token: string
   agree_policy: boolean
   source_ip: string | null
   user_agent: string | null
@@ -276,8 +278,8 @@ export async function insertEntry(input: NewEntryInput): Promise<SubmissionRecor
     `INSERT INTO entries
        (name, mobile, gender, age, channel, scene, request_id, agree_policy, source_ip, user_agent)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-     RETURNING id, record_id, name, mobile, gender, age, channel, scene, request_id, submitted_at,
-       is_child, parent_entry_id, marketing_activity_id, marketing_user_id`,
+     RETURNING id, record_id, name, mobile, gender, age, channel, scene, request_id, access_token,
+       submitted_at, is_child, parent_entry_id, marketing_activity_id, marketing_user_id`,
     [
       input.name,
       input.mobile,
@@ -293,7 +295,7 @@ export async function insertEntry(input: NewEntryInput): Promise<SubmissionRecor
   )
   const row = rows[0]
   if (!row) throw new Error('写入提交记录失败：数据库未返回记录')
-  return mapEntry({ ...row, parent_record_id: null })
+  return { ...mapEntry({ ...row, parent_record_id: null }), accessToken: row.access_token }
 }
 
 // ===========================================================================
@@ -332,8 +334,8 @@ export async function insertEntriesBatch(input: {
           (name, mobile, gender, age, channel, scene, request_id, agree_policy,
            source_ip, user_agent, is_child, parent_entry_id, marketing_activity_id, marketing_user_id)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-        RETURNING id, record_id, name, mobile, gender, age, channel, scene, request_id, submitted_at,
-          is_child, parent_entry_id, marketing_activity_id, marketing_user_id
+        RETURNING id, record_id, name, mobile, gender, age, channel, scene, request_id, access_token,
+          submitted_at, is_child, parent_entry_id, marketing_activity_id, marketing_user_id
       `
       const values: unknown[] = [
         person.name,
@@ -365,7 +367,7 @@ export async function insertEntriesBatch(input: {
         const enrichedRow: EntryRow = person.isChild && parentRecordId
           ? { ...row, parent_record_id: parentRecordId }
           : { ...row, parent_record_id: null }
-        results.push(mapEntry(enrichedRow))
+        results.push({ ...mapEntry(enrichedRow), accessToken: row.access_token })
       }
     }
 
@@ -392,17 +394,68 @@ export async function findEntryByRequestId(requestId: string): Promise<Submissio
   return row ? mapEntry(row) : null
 }
 
-/** 按数据库行 id（用户 id）查询未删除记录，供验光单识别接口鉴权关联 */
-export async function findActiveEntryById(id: number): Promise<SubmissionRecord | null> {
-  if (!Number.isInteger(id) || id <= 0) return null
-  const { rows } = await pool.query<EntryRow>(
-    `SELECT ${ENTRY_COLUMNS} FROM ${ENTRY_FROM}
-      WHERE e.id = $1 AND e.deleted_at IS NULL
+/**
+ * 按不可猜测的用户访问凭证查询未删除记录（验光单识别接口唯一身份依据）
+ * 仅取内部所需字段，不经过 mapEntry，避免把 access_token 下发到任何公开响应。
+ */
+export async function findActiveEntryByAccessToken(
+  accessToken: string
+): Promise<{ id: number; recordId: string } | null> {
+  if (!/^[0-9a-f]{64}$/.test(accessToken)) return null
+  const { rows } = await pool.query<{ id: number; record_id: string }>(
+    `SELECT id, record_id FROM entries
+      WHERE access_token = $1 AND deleted_at IS NULL
       LIMIT 1`,
-    [id]
+    [accessToken]
   )
   const row = rows[0]
-  return row ? mapEntry(row) : null
+  return row ? { id: row.id, recordId: row.record_id } : null
+}
+
+/**
+ * 按用户访问凭证查询其所属营销人员的微信二维码（H5 咨询弹窗用）
+ * 仅返回展示所需的姓名与二维码地址，不泄露其它用户信息或访问凭证。
+ * 优先取记录关联的营销人员，缺失时兜底取活动所属营销人员。
+ */
+export async function findMarketerQrcodeByAccessToken(
+  accessToken: string
+): Promise<{ marketerName: string; wechatQrcodeUrl: string } | null> {
+  if (!/^[0-9a-f]{64}$/.test(accessToken)) return null
+  const { rows } = await pool.query<{
+    marketer_name: string | null
+    wechat_qrcode_url: string | null
+  }>(
+    `SELECT
+       COALESCE(u.name, au.name, '') AS marketer_name,
+       COALESCE(u.wechat_qrcode_url, au.wechat_qrcode_url, '') AS wechat_qrcode_url
+     FROM entries e
+     LEFT JOIN users u
+       ON u.id = e.marketing_user_id AND u.is_active = TRUE AND u.deleted_at IS NULL
+     LEFT JOIN marketing_activities act
+       ON act.id = e.marketing_activity_id AND act.deleted_at IS NULL
+     LEFT JOIN users au
+       ON au.id = act.user_id AND au.is_active = TRUE AND au.deleted_at IS NULL
+     WHERE e.access_token = $1 AND e.deleted_at IS NULL
+     LIMIT 1`,
+    [accessToken]
+  )
+  const row = rows[0]
+  if (!row) return null
+  return {
+    marketerName: row.marketer_name ?? '',
+    wechatQrcodeUrl: row.wechat_qrcode_url ?? ''
+  }
+}
+
+/** 按幂等键补查用户访问凭证（仅提交接口命中幂等时返回给 H5 自己） */
+export async function findAccessTokenByRequestId(requestId: string): Promise<string | null> {
+  const { rows } = await pool.query<{ access_token: string }>(
+    `SELECT access_token FROM entries
+      WHERE request_id = $1 AND deleted_at IS NULL
+      LIMIT 1`,
+    [requestId]
+  )
+  return rows[0]?.access_token ?? null
 }
 
 /** 判断手机号是否已存在（仅未删除记录参与唯一校验） */
@@ -476,22 +529,6 @@ export async function softDeleteEntry(recordId: string, deletedBy: string): Prom
     [recordId, deletedBy]
   )
   return (result.rowCount ?? 0) > 0
-}
-
-/**
- * 按批次软删除整个批次（用户点击"再次提交"触发，免登录）
- * deleted_by 留 NULL，表示由用户自删而非管理后台删除。
- * scene 在批量提交时存的是 batchRequestId。
- * 返回被软删的条数，0 表示没找到该批次（已经删过 / 根本没提交过）。
- */
-export async function softDeleteBatchByScene(scene: string): Promise<number> {
-  const result = await pool.query(
-    `UPDATE entries
-        SET deleted_at = now(), deleted_by = NULL, updated_at = now()
-      WHERE scene = $1 AND deleted_at IS NULL`,
-    [scene]
-  )
-  return result.rowCount ?? 0
 }
 
 /** 判断活动下是否还有未删除的提交记录（供 H5 首次进来判断是否已提交过） */

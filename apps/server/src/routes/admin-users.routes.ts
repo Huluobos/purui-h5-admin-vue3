@@ -6,7 +6,8 @@ import {
   changePassword,
   deleteUser,
   getUserList,
-  searchUser
+  searchUser,
+  updateUserWechatQrcode
 } from '../services/user-management.service'
 import { asyncHandler } from '../utils/async-handler'
 import { getRequestMeta } from '../utils/request-meta'
@@ -22,6 +23,7 @@ import { emptyToUndefined, parseInput } from '../utils/validation'
  *   POST   /admin/users/:id/password 修改密码
  *     · 管理员 → 免原密码，可改任何人（含自己）
  *     · 营销人员 → 只能改自己，必须传 oldPassword
+ *   PUT    /admin/users/:id/wechat-qrcode 编辑营销人员微信二维码（仅管理员）
  *
  * 所有密码修改后，目标用户全部会话会被吊销，强制重新登录。
  */
@@ -87,7 +89,11 @@ router.get(
 
 const createUserSchema = z.object({
   username: trimmedRequiredString(64),
-  name: trimmedRequiredString(64)
+  name: trimmedRequiredString(64),
+  wechatQrcodeUrl: z.preprocess(
+    emptyToUndefined,
+    z.string({ invalid_type_error: '必须为字符串' }).max(500, '最多 500 个字符').optional()
+  )
 })
 
 router.post(
@@ -151,6 +157,32 @@ router.post(
       { oldPassword: payload.oldPassword }
     )
     sendSuccess(res, null, '密码修改成功，请使用新密码重新登录')
+  })
+)
+
+// ===========================================================================
+// 编辑营销人员微信二维码（仅管理员）
+// ===========================================================================
+
+const wechatQrcodeBodySchema = z.object({
+  /** 自建 CDN 上传返回的 /cdn/... 路径；空串表示清除 */
+  wechatQrcodeUrl: z.string({ required_error: '请上传微信二维码图片', invalid_type_error: '必须为字符串' }).max(500, '最多 500 个字符')
+})
+
+router.put(
+  '/:id/wechat-qrcode',
+  requireAuth,
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const params = parseInput(userIdParamSchema, req.params)
+    const payload = parseInput(wechatQrcodeBodySchema, req.body)
+    const user = await updateUserWechatQrcode(
+      params.id,
+      payload.wechatQrcodeUrl.trim(),
+      req.admin!,
+      getRequestMeta(req)
+    )
+    sendSuccess(res, user, '微信二维码已更新')
   })
 )
 

@@ -56,21 +56,39 @@ async function main() {
     return false
   }
 
-  /** 智能分割 SQL：保留 DO $$ ... $$ 匿名块完整，其他按分号分割（分号包含在语句里） */
+  /** 智能分割 SQL：保留 DO $$ ... $$ 匿名块完整，跳过注释与字符串中的分隔符 */
   function splitSql(sql: string): string[] {
     const result: string[] = []
     let current = ''
     let inAnonBlock = false
+    let inLineComment = false
+    let inSingleQuote = false
     for (let i = 0; i < sql.length; i++) {
       const c = sql[i]
       const next2 = sql.slice(i, i + 2)
-      if (next2 === '$$') {
-        inAnonBlock = !inAnonBlock
+      if (inLineComment) {
+        current += c
+        if (c === '\n') inLineComment = false
+        continue
+      }
+      if (c === '-' && next2 === '--') {
+        inLineComment = true
         current += c
         continue
       }
+      if (!inAnonBlock && c === "'") {
+        inSingleQuote = !inSingleQuote
+        current += c
+        continue
+      }
+      if (!inSingleQuote && next2 === '$$') {
+        inAnonBlock = !inAnonBlock
+        current += '$$'
+        i++
+        continue
+      }
       current += c  // 先把当前字符（包括分号）加进 current
-      if (c === ';' && !inAnonBlock) {
+      if (c === ';' && !inAnonBlock && !inSingleQuote) {
         if (current.trim()) result.push(current.trim())
         current = ''
       }
@@ -122,14 +140,14 @@ async function main() {
   }
 
   // ============================================================
-  // 4. 执行迁移 + seed
+  // 4. 执行全部迁移 + seed（按文件名序号顺序，覆盖最新表结构）
   // ============================================================
   const sqlDir = join(import.meta.dirname || __dirname, '..', 'sql')
-  if (existsSync(join(sqlDir, '001_schema.sql'))) {
-    await runMigration(join(sqlDir, '001_schema.sql'))
-  }
-  if (existsSync(join(sqlDir, '002_marketing_and_users.sql'))) {
-    await runMigration(join(sqlDir, '002_marketing_and_users.sql'))
+  const migrationFiles = (await import('node:fs')).readdirSync(sqlDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort()
+  for (const file of migrationFiles) {
+    await runMigration(join(sqlDir, file))
   }
 
   // seed
@@ -244,12 +262,18 @@ async function main() {
     const acts = await call('/admin/activities', { token })
     check('活动列表', acts.body.code === 0)
 
+    // 起始时间放在 30 天前，保证该活动处于进行中但不影响后续「按开始时间最近排序」的断言
+    const baseStartTime = new Date(Date.now() - 30 * 86400_000).toISOString()
+    const baseEndTime = new Date(Date.now() + 10 * 86400_000).toISOString()
     const act = await call('/admin/activities', {
       method: 'POST', token,
       body: {
         name: `E2E活动_${Date.now().toString().slice(-6)}`,
         userId: '1',
         companyName: 'E2E公司',
+        expectedAudience: 200,
+        startTime: baseStartTime,
+        endTime: baseEndTime,
         fields: [
           { componentId: 1, isRequired: true },
           { componentId: 3, isRequired: true },
@@ -262,6 +286,36 @@ async function main() {
     const activityId: string = act.body.data?.id
     const originalUpdatedAt: string = act.body.data?.updatedAt
 
+    // 必填校验：人数预估 / 开始时间 / 结束时间任一缺失均返回 40001
+    const validActivityBody = {
+      name: 'E2E必填校验', userId: '1', expectedAudience: 100,
+      startTime: baseStartTime, endTime: baseEndTime,
+      fields: [{ componentId: 1, isRequired: true }]
+    }
+    const missAudience = await call('/admin/activities', {
+      method: 'POST', token,
+      body: { ...validActivityBody, expectedAudience: undefined }
+    })
+    check('缺少人数预估返回 40001', missAudience.body.code === 40001, missAudience.body)
+    const missStart = await call('/admin/activities', {
+      method: 'POST', token,
+      body: { ...validActivityBody, startTime: undefined }
+    })
+    check('缺少开始时间返回 40001', missStart.body.code === 40001, missStart.body)
+    const missEnd = await call('/admin/activities', {
+      method: 'POST', token,
+      body: { ...validActivityBody, endTime: undefined }
+    })
+    check('缺少结束时间返回 40001', missEnd.body.code === 40001, missEnd.body)
+    const badRange = await call('/admin/activities', {
+      method: 'POST', token,
+      body: {
+        ...validActivityBody,
+        endTime: new Date(Date.parse(baseStartTime) - 3600_000).toISOString()
+      }
+    })
+    check('结束时间早于开始时间返回 40001', badRange.body.code === 40001, badRange.body)
+
     // 编辑活动：主表字段替换 + 组件配置整体替换
     const updated = await call(`/admin/activities/${activityId}`, {
       method: 'PUT', token,
@@ -270,6 +324,9 @@ async function main() {
         userId: '1',
         companyName: '更新后的公司',
         logoUrl: 'https://xxx.com/new-logo.png',
+        expectedAudience: 300,
+        startTime: baseStartTime,
+        endTime: baseEndTime,
         fields: [
           { componentId: 2, isRequired: true },
           { componentId: 8, isRequired: true },
@@ -294,7 +351,11 @@ async function main() {
     // 不存在活动编辑返回 40402
     const badEdit = await call('/admin/activities/99999', {
       method: 'PUT', token,
-      body: { name: 'x', userId: '1', fields: [{ componentId: 1, isRequired: true }] }
+      body: {
+        name: 'x', userId: '1', expectedAudience: 10,
+        startTime: baseStartTime, endTime: baseEndTime,
+        fields: [{ componentId: 1, isRequired: true }]
+      }
     })
     check('编辑不存在活动 40402', badEdit.body.code === 40402)
 
@@ -409,6 +470,83 @@ async function main() {
 
     const ts = await call('/admin/stats/today-scan', { token })
     check('当日扫码', ts.body.code === 0 && ts.body.data?.count >= 1)
+
+    // ---- 看板活动分析模块（我的活动统计 + 待开始/正在进行分页列表） ----
+    const nowMs = Date.now()
+    const day = 24 * 3600 * 1000
+    const iso = (offsetDays: number) => new Date(nowMs + offsetDays * day).toISOString()
+    const makeActivity = async (name: string, startTime: string | null, endTime: string | null) => {
+      const r = await call('/admin/activities', {
+        method: 'POST', token,
+        body: {
+          name, userId: '1', logoUrl: '', companyName: 'E2E分析', companyLogoUrl: '',
+          expectedAudience: 200, startTime, endTime,
+          fields: [{ componentId: 1, isRequired: true }]
+        }
+      })
+      check(`创建分析活动 ${name}`, r.body.code === 0, r.body)
+      return r.body.data?.id as string
+    }
+    await makeActivity('E2E待开始_近', iso(1), iso(10))
+    await makeActivity('E2E待开始_远', iso(5), iso(20))
+    await makeActivity('E2E已过期', iso(-20), iso(-5))
+    await makeActivity('E2E进行中_近', iso(-1), iso(5))
+    await makeActivity('E2E进行中_远', iso(-10), iso(5))
+    // 存量活动（接口放开必填前创建）时间字段可能为 NULL，直接入库验证排序时排最后
+    await pg.query(
+      `INSERT INTO marketing_activities (name, user_id, expected_audience, start_time, end_time)
+       VALUES ('E2E进行中_无时间', 1, 100, NULL, NULL)`
+    )
+
+    const myAct = await call('/admin/stats/my-activities', { token })
+    check('我的活动统计 code=0', myAct.body.code === 0)
+    check('我的活动待开始=2', myAct.body.data?.pending === 2, myAct.body)
+    check('我的活动已过期=1', myAct.body.data?.expired === 1, myAct.body)
+    check('我的活动正在进行=4', myAct.body.data?.ongoing === 4, myAct.body)
+    check('我的活动总数=三种状态之和',
+      myAct.body.data?.total === myAct.body.data?.pending + myAct.body.data?.expired + myAct.body.data?.ongoing,
+      myAct.body)
+
+    const pend1 = await call('/admin/stats/activity-list?status=pending&page=1&pageSize=1', { token })
+    check('待开始列表分页 total=2', pend1.body.code === 0 && pend1.body.data?.total === 2, pend1.body)
+    check('待开始列表第一页为最近的开始时间', pend1.body.data?.list?.[0]?.name === 'E2E待开始_近', pend1.body)
+    const pend2 = await call('/admin/stats/activity-list?status=pending&page=2&pageSize=1', { token })
+    check('待开始列表第二页为较远的开始时间', pend2.body.data?.list?.[0]?.name === 'E2E待开始_远', pend2.body)
+
+    const ong = await call('/admin/stats/activity-list?status=ongoing&page=1&pageSize=10', { token })
+    check('正在进行列表 total=4', ong.body.code === 0 && ong.body.data?.total === 4, ong.body)
+    check('正在进行列表按开始时间降序（最近的在前）',
+      ong.body.data?.list?.[0]?.name === 'E2E进行中_近', ong.body)
+    check('正在进行列表无开始时间的活动排最后',
+      ong.body.data?.list?.[ong.body.data.list.length - 1]?.name === 'E2E进行中_无时间', ong.body)
+
+    const vLogin = await call('/admin/auth/login', { method: 'POST', body: { username: 'viewer', password: 'viewer123' } })
+    const viewerToken: string = vLogin.body.data?.token
+    const vList = await call('/admin/stats/activity-list?status=pending', { token: viewerToken })
+    check('非管理员访问活动列表被拒 403', vList.body.code === 40301, vList.body)
+    const vMy = await call('/admin/stats/my-activities', { token: viewerToken })
+    check('营销人员我的活动仅统计自己名下', vMy.body.code === 0 && vMy.body.data?.total === 0, vMy.body)
+
+    // ---- 营销人员删除活动：允许删自己的，禁止删他人的 ----
+    const vDelOther = await call(`/admin/activities/${activityId}`, { method: 'DELETE', token: viewerToken })
+    check('营销人员删除他人活动返回 40402', vDelOther.body.code === 40402, vDelOther.body)
+    const stillExists = await call(`/admin/activities/${activityId}`, { token })
+    check('他人活动未被删除', stillExists.body.code === 0, stillExists.body)
+
+    const vCreate = await call('/admin/activities', {
+      method: 'POST', token: viewerToken,
+      body: {
+        name: 'E2E营销人员自建活动', userId: '1', logoUrl: '', companyName: '', companyLogoUrl: '',
+        expectedAudience: 150, startTime: iso(-1), endTime: iso(5),
+        fields: [{ componentId: 1, isRequired: true }]
+      }
+    })
+    check('营销人员创建自己的活动', vCreate.body.code === 0, vCreate.body)
+    const vActivityId: string = vCreate.body.data?.id
+    const vDelOwn = await call(`/admin/activities/${vActivityId}`, { method: 'DELETE', token: viewerToken })
+    check('营销人员可删除自己创建的活动', vDelOwn.body.code === 0, vDelOwn.body)
+    const vDeletedDetail = await call(`/admin/activities/${vActivityId}`, { token: viewerToken })
+    check('营销人员删除后活动详情 40402', vDeletedDetail.body.code === 40402, vDeletedDetail.body)
 
     // 删除 + 导出
     const dRec = await call(`/admin/submissions/${recordId}`, { method: 'DELETE', token })

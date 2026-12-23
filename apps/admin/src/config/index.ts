@@ -26,7 +26,7 @@ export const appConfig = {
  * H5 渲染时优先用活动专属 logo，为空则回退到这个默认值。
  * 后台创建活动时把它作为 logo 输入框的默认值，减少每次手工填写。
  */
-export const DEFAULT_LOGO_URL = 'https://cdn.shoppingm.cn/live//pr/logo/ccprykyy-logo.webp'
+export const DEFAULT_LOGO_URL = '/cdn/2026/12/default-logo-ccprykyy.webp'
 
 /** localStorage 键名统一管理，避免散落各处导致清理不干净 */
 export const STORAGE_KEYS = {

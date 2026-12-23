@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Lock, Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { changePassword, createUser, deleteUser, fetchUsers } from '@/api/users'
+import { Delete, Edit, Lock, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { changePassword, createUser, deleteUser, fetchUsers, updateUserWechatQrcode } from '@/api/users'
 import { UNAUTHORIZED_EVENT } from '@/api/http'
 import { API_ERROR_CODES, ApiBusinessError } from '@/api/error'
+import ImageUpload from '@/components/ImageUpload.vue'
 import type { CreateUserPayload, UserListItem } from '@/types/user'
 import { formatDateTime } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
@@ -13,7 +14,8 @@ import { useAuthStore } from '@/stores/auth'
  * 用户管理页面（仅管理员可访问，路由守卫已拦截营销人员）
  *
  * 功能：用户列表、关键词搜索、新增用户（默认密码 123456）、
- *       删除用户、重置任意用户密码（管理员免原密码）。
+ *       删除用户、重置任意用户密码（管理员免原密码）、
+ *       查看/编辑营销人员微信二维码（图片上传至自建 CDN）。
  * admin 账号禁止删除。
  */
 
@@ -29,6 +31,46 @@ const deletingId = ref('')
 /** 正在重置密码的用户 ID：仅让当前行按钮显示 loading */
 const resettingId = ref('')
 const authStore = useAuthStore()
+
+// ---------- 编辑微信二维码弹窗 ----------
+const editDialogVisible = ref(false)
+const editLoading = ref(false)
+/** 当前编辑的用户（弹窗标题与账号/姓名只读展示） */
+const editingTarget = ref<UserListItem | null>(null)
+/** 弹窗内绑定的微信二维码图片地址 */
+const editQrcode = ref('')
+
+// ---------- 微信二维码大图预览弹窗 ----------
+const previewVisible = ref(false)
+const previewTarget = ref<UserListItem | null>(null)
+
+function openEdit(row: UserListItem): void {
+  editingTarget.value = row
+  editQrcode.value = row.wechatQrcodeUrl || ''
+  editDialogVisible.value = true
+}
+
+async function handleEditSubmit(): Promise<void> {
+  if (!editingTarget.value || editLoading.value) return
+  editLoading.value = true
+  try {
+    const updated = await updateUserWechatQrcode(editingTarget.value.id, editQrcode.value.trim())
+    const index = list.value.findIndex((u) => u.id === updated.id)
+    if (index !== -1) list.value[index] = updated
+    ElMessage.success('微信二维码已更新')
+    editDialogVisible.value = false
+  } catch (error) {
+    ElMessage.error((error as Error).message || '保存微信二维码失败')
+  } finally {
+    editLoading.value = false
+  }
+}
+
+function openQrPreview(row: UserListItem): void {
+  if (!row.wechatQrcodeUrl) return
+  previewTarget.value = row
+  previewVisible.value = true
+}
 
 // ---------- 新增用户弹窗 ----------
 const dialogVisible = ref(false)
@@ -271,6 +313,22 @@ async function handleDelete(id: string, name: string, username: string): Promise
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="营销人员微信二维码" width="190">
+          <template #default="{ row }">
+            <div v-if="row.wechatQrcodeUrl" class="qr-cell">
+              <img
+                :src="row.wechatQrcodeUrl"
+                class="qr-cell__thumb"
+                alt="微信二维码"
+                @click="openQrPreview(row as UserListItem)"
+              />
+              <el-button link type="primary" @click="openQrPreview(row as UserListItem)">
+                查看二维码
+              </el-button>
+            </div>
+            <span v-else class="muted">未设置</span>
+          </template>
+        </el-table-column>
         <el-table-column label="最近登录" width="180">
           <template #default="{ row }">
             {{ row.lastLoginAt ? formatDateTime(row.lastLoginAt) : '-' }}
@@ -279,8 +337,16 @@ async function handleDelete(id: string, name: string, username: string): Promise
         <el-table-column label="创建时间" width="180">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="180" fixed="right">
+        <el-table-column label="操作" width="230" fixed="right">
           <template #default="{ row }">
+            <el-button
+              link
+              type="primary"
+              :icon="Edit"
+              @click="openEdit(row as UserListItem)"
+            >
+              编辑
+            </el-button>
             <el-button
               link
               type="primary"
@@ -394,6 +460,48 @@ async function handleDelete(id: string, name: string, username: string): Promise
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 编辑用户：更换营销人员微信二维码（图片上传） -->
+    <el-dialog
+      v-model="editDialogVisible"
+      :title="`编辑：${editingTarget?.name ?? ''}（${editingTarget?.username ?? ''}）`"
+      width="540px"
+      :close-on-click-modal="false"
+    >
+      <el-form label-width="110px" @submit.prevent>
+        <el-form-item label="账号">
+          <el-input :model-value="editingTarget?.username" disabled />
+        </el-form-item>
+        <el-form-item label="姓名">
+          <el-input :model-value="editingTarget?.name" disabled />
+        </el-form-item>
+        <el-form-item label="微信二维码">
+          <ImageUpload
+            v-model="editQrcode"
+            label="微信二维码"
+            tip="上传营销人员微信二维码图片，支持 JPG / PNG / WEBP / GIF，不超过 2MB；点击「移除」可清空。"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="editLoading" @click="handleEditSubmit">
+          保存
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 微信二维码大图预览 -->
+    <el-dialog
+      v-model="previewVisible"
+      :title="`${previewTarget?.name ?? ''} 的微信二维码`"
+      width="400px"
+      align-center
+    >
+      <div class="qr-preview">
+        <img :src="previewTarget?.wechatQrcodeUrl" alt="微信二维码" />
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -410,5 +518,34 @@ async function handleDelete(id: string, name: string, username: string): Promise
 
 .muted {
   color: #9aa5b5;
+}
+
+.qr-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.qr-cell__thumb {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border: 1px solid var(--app-border);
+  border-radius: 4px;
+  cursor: zoom-in;
+  background: #fff;
+}
+
+.qr-preview {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 220px;
+}
+
+.qr-preview img {
+  max-width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
 }
 </style>

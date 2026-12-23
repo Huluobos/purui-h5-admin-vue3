@@ -69,6 +69,8 @@ export interface UserListItem {
   /** admin 账号返回 admin，其余返回 user */
   role: UserRole
   isActive: boolean
+  /** 营销人员微信二维码图片地址（自建 CDN 相对路径，空串表示未设置） */
+  wechatQrcodeUrl: string
   lastLoginAt?: string
   createdAt: string
 }
@@ -77,11 +79,16 @@ export interface UserListItem {
 export interface CreateUserInput {
   username: string
   name: string
+  /** 选填，营销人员微信二维码图片地址 */
+  wechatQrcodeUrl?: string
 }
 
 // ===========================================================================
 // 营销活动
 // ===========================================================================
+
+/** 活动状态：ongoing 正在进行 / pending 待开始 / expired 已过期 */
+export type ActivityStatus = 'ongoing' | 'pending' | 'expired'
 
 /** 营销活动主表列表项 */
 export interface ActivityListItem {
@@ -97,6 +104,12 @@ export interface ActivityListItem {
   companyLogoUrl: string
   /** 活动人数预估（选填，null 表示未填写） */
   expectedAudience: number | null
+  /** 活动开始时间（ISO 8601，null 表示不限制） */
+  startTime: string | null
+  /** 活动结束时间（ISO 8601，null 表示不限制） */
+  endTime: string | null
+  /** 服务端按开始/结束时间计算的活动状态（H5 与后台通用） */
+  activityStatus: ActivityStatus
   createdAt: string
   updatedAt: string
 }
@@ -118,6 +131,16 @@ export interface ActivityDetail {
   companyName: string
   companyLogoUrl: string
   expectedAudience: number | null
+  /** 活动开始时间（ISO 8601，null 表示不限制） */
+  startTime: string | null
+  /** 活动结束时间（ISO 8601，null 表示不限制） */
+  endTime: string | null
+  /** 服务端按开始/结束时间计算的活动状态（H5 用此判断能否进入表单） */
+  activityStatus: ActivityStatus
+  /** 营销人员姓名（H5 活动未开始/已过期时引流展示） */
+  marketerName: string
+  /** 营销人员微信二维码图片地址（H5 引流弹窗用） */
+  wechatQrcodeUrl: string
   createdAt: string
   updatedAt: string
   /** 表单组件配置列表，按创建顺序返回 */
@@ -140,6 +163,10 @@ export interface CreateActivityInput {
   companyLogoUrl: string
   /** 活动人数预估（选填，null 表示未填写） */
   expectedAudience: number | null
+  /** 活动开始时间（ISO 8601，选填，null 表示不限制） */
+  startTime?: string | null
+  /** 活动结束时间（ISO 8601，选填，null 表示不限制） */
+  endTime?: string | null
   /** 组件配置列表（至少 1 个） */
   fields: Array<{
     componentId: ComponentId
@@ -190,6 +217,8 @@ export interface SubmissionRecord {
   channel: string
   scene: string
   requestId: string
+  /** H5 用户访问凭证：仅在 H5 提交响应里返回本人凭证，后台列表/导出绝不填充 */
+  accessToken?: string
   /** 隐私合规：是否同意个人信息处理规则 */
   agreePolicy?: boolean
   /** 来源 IP（审计与风控） */
@@ -302,6 +331,22 @@ export interface MarketerStats {
   acquisition: DistributionItem[]
   /** 营销人员活动数量统计：按活动数量倒序 */
   activityCount: DistributionItem[]
+}
+
+/**
+ * 看板「我的活动」数量统计（营销人员维度）
+ * 数据可见范围由服务端 DataScope 强制：营销人员仅统计自己名下的活动，
+ * 管理员调用时不限制（但看板仅对营销人员展示该模块）。
+ */
+export interface MyActivityCounts {
+  /** 活动总数量 */
+  total: number
+  /** 待开始数量 */
+  pending: number
+  /** 已过期数量 */
+  expired: number
+  /** 正在进行数量 */
+  ongoing: number
 }
 
 // ===========================================================================

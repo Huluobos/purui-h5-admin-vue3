@@ -32,7 +32,10 @@ const envSchema = z.object({
   // 不设为必填：避免未使用 OCR 的环境（如本地 seed/verify）启动即失败；
   // 真正调用 OCR 时在 ocr.service 里校验并给出明确错误。
   BAIDU_OCR_API_KEY: z.string().default(''),
-  BAIDU_OCR_SECRET_KEY: z.string().default('')
+  BAIDU_OCR_SECRET_KEY: z.string().default(''),
+  // 自建图片 CDN：本地存储目录（相对路径按工作目录解析）与单张体积上限
+  UPLOAD_DIR: z.string().default('uploads'),
+  UPLOAD_MAX_BYTES: z.coerce.number().int().min(1024).max(10 * 1024 * 1024).default(2 * 1024 * 1024)
 })
 
 const parsed = envSchema.safeParse(process.env)
@@ -99,5 +102,8 @@ export const env = {
   baiduOcr: {
     apiKey: raw.BAIDU_OCR_API_KEY,
     secretKey: raw.BAIDU_OCR_SECRET_KEY
-  }
+  },
+  /** 自建图片 CDN 本地目录与单张上限 */
+  uploadDir: raw.UPLOAD_DIR,
+  uploadMaxBytes: raw.UPLOAD_MAX_BYTES
 } as const

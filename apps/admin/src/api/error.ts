@@ -19,8 +19,14 @@ export const API_ERROR_CODES = {
   RECORD_NOT_FOUND: 40401,
   /** 营销活动不存在或已关闭 */
   ACTIVITY_NOT_FOUND: 40402,
+  /** 活动尚未开始 */
+  ACTIVITY_NOT_STARTED: 42202,
+  /** 活动已过期 */
+  ACTIVITY_EXPIRED: 42203,
   /** 手机号重复（提交表单） */
   MOBILE_DUPLICATED: 40901,
+  /** 请求过于频繁（公开接口限流） */
+  RATE_LIMITED: 42901,
   /** 账号已存在（新增用户时账号重复） */
   ACCOUNT_EXISTED: 40902,
   /** 服务器内部错误 */

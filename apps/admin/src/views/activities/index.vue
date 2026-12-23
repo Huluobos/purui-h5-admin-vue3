@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { getScanScore } from 'qrdx/core'
 import { useQRCode } from 'qrdx/vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -8,23 +8,27 @@ import { DataLine, Delete, Download, Plus, Refresh, Search, View, Edit } from '@
 import { deleteActivity, fetchActivities, fetchActivityDetail } from '@/api/activities'
 import { fetchUsers } from '@/api/users'
 import { useAuthStore } from '@/stores/auth'
-import type { ActivityDetail, ActivityListItem } from '@/types/marketing'
+import type { ActivityDetail, ActivityListItem, ActivityStatus } from '@/types/marketing'
 import type { UserListItem } from '@/types/user'
 import { buildActivityQrContent, buildDataQrContent } from '@/utils/marketing'
+import { fetchActivityDataToken } from '@/api/activities'
 import { formatDateTime } from '@/utils/format'
+import { ACTIVITY_STATUS_META, getActivityStatus } from '@/utils/activity'
 import { QR_SIZE, buildQrCodeProps } from '@/utils/qrcode'
 
 /**
  * 营销活动列表
- * - 顶部筛选：活动名称、营销人员（仅管理员）、合作企业、创建时间区间；
+ * - 顶部筛选：活动名称、营销人员（仅管理员）、合作企业、创建时间区间、活动状态；
  * - 「营销人员」筛选仅管理员可见：营销人员只能看到并管理自己创建的活动，
  *   可见范围由服务端强制（见后端 utils/scope.ts）；
- * - 列表展示合作企业与活动人数预估，操作列加「删除」（仅管理员可见）；
+ * - 列表展示合作企业与活动人数预估，操作列提供「删除」（管理员与营销人员均可见，
+ *   服务端按 DataScope 限定营销人员只能删除自己创建的活动）；
  * - 操作列提供「活动码」（报名表单）与「数据码」（H5 /data 获客数据页）两种二维码；
  * - 二维码弹窗仅生成纯二维码（800×800 高清），支持扫码评分与高清 PNG 下载；
  *   如需美化可点「去美化」跳转第三方工具站；数据码供合作企业扫码查看获客分析。
  */
 
+const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 
@@ -37,6 +41,8 @@ interface FilterState {
   userId: string
   companyKeyword: string
   dateRange: [string, string] | null
+  /** 活动状态筛选：空串表示全部 */
+  activityStatus: ActivityStatus | ''
 }
 
 /** 创建时间默认不筛选，进入页面展示全部活动 */
@@ -44,7 +50,8 @@ const filters = reactive<FilterState>({
   nameKeyword: '',
   userId: '',
   companyKeyword: '',
-  dateRange: null
+  dateRange: null,
+  activityStatus: ''
 })
 
 const list = ref<ActivityListItem[]>([])
@@ -70,7 +77,8 @@ function buildQuery() {
     userId: filters.userId || undefined,
     companyKeyword: filters.companyKeyword.trim() || undefined,
     startDate: filters.dateRange?.[0],
-    endDate: filters.dateRange?.[1]
+    endDate: filters.dateRange?.[1],
+    activityStatus: filters.activityStatus || undefined
   }
 }
 
@@ -85,8 +93,21 @@ async function load(): Promise<void> {
   }
 }
 
+/** 支持从数据看板「我的活动」带 activityStatus 跳转过来时自动回填筛选条件 */
+function applyRouteQuery(): void {
+  const status = route.query.activityStatus
+  filters.activityStatus =
+    status === 'ongoing' || status === 'pending' || status === 'expired' ? status : ''
+}
+
 onMounted(() => {
+  applyRouteQuery()
   void loadMarketerOptions()
+  load()
+})
+
+watch(() => route.query.activityStatus, () => {
+  applyRouteQuery()
   load()
 })
 
@@ -98,8 +119,9 @@ function handleReset(): void {
   filters.nameKeyword = ''
   filters.userId = ''
   filters.companyKeyword = ''
-  // 重置时清空创建时间区间，展示全部活动（不再限定为当天）
+  // 重置时清空创建时间区间与活动状态，展示全部活动
   filters.dateRange = null
+  filters.activityStatus = ''
   load()
 }
 
@@ -113,8 +135,8 @@ function goEdit(id: string): void {
 }
 
 /**
- * 删除营销活动（软删除，仅管理员）
- * 删除成功后刷新当前列表。
+ * 删除营销活动（软删除，管理员与营销人员均可操作）
+ * 营销人员仅能删除自己名下活动（服务端强制），删除成功后刷新当前列表。
  */
 async function handleDelete(id: string, name: string): Promise<void> {
   if (deletingId.value) return
@@ -180,18 +202,27 @@ const qrApi = useQRCode(() => qrProps.value)
  * 打开二维码弹窗：先拉取详情（展示活动元信息），
  * 再按类型生成扫码内容并渲染纯二维码。
  * - activity（活动码）：指向 H5 表单页 /#/?activityId=xxx；
- * - data（数据码）：指向 H5 数据页 /#/data?activityId=xxx，供合作企业扫码查看获客数据。
+ * - data（数据码）：指向 H5 数据页 /#/data?activityId=xxx&t=<随机凭证>，
+ *   凭证由后台鉴权接口下发，合作企业扫码无需登录，但无法枚举遍历。
  */
 async function openQrDialog(id: string, kind: QrKind = 'activity'): Promise<void> {
   try {
     const detail = await fetchActivityDetail(id)
+    const dataToken = kind === 'data' ? (await fetchActivityDataToken(id)).dataToken : ''
     qrActivity.value = detail
     qrKind.value = kind
-    qrContent.value = kind === 'data' ? buildDataQrContent(id) : buildActivityQrContent(id)
+    qrContent.value = kind === 'data' ? buildDataQrContent(id, dataToken) : buildActivityQrContent(id)
+    if (!qrContent.value) {
+      throw new Error('数据码凭证获取失败，请重试')
+    }
     qrDataUrl.value = ''
     scanScore.value = null
     scanGrade.value = ''
     qrDialogVisible.value = true
+    // 主动渲染一次：重复打开同一活动时 qrContent 不变，qrApi.svg 不更新，
+    // watch 不会触发，必须显式生成预览，否则 <img> 停留在空 src 显示破图。
+    await nextTick()
+    await renderQrPreview()
   } catch (error) {
     ElMessage.error((error as Error).message || '二维码加载失败')
   }
@@ -322,6 +353,19 @@ function goBeautify(): void {
           />
         </el-form-item>
 
+        <el-form-item label="活动状态">
+          <el-select
+            v-model="filters.activityStatus"
+            placeholder="全部"
+            clearable
+            class="filter-form__select"
+          >
+            <el-option label="正在进行" value="ongoing" />
+            <el-option label="待开始" value="pending" />
+            <el-option label="已过期" value="expired" />
+          </el-select>
+        </el-form-item>
+
         <el-form-item>
           <el-button type="primary" :icon="Search" @click="handleSearch">查询</el-button>
           <el-button :icon="Refresh" @click="handleReset">重置</el-button>
@@ -339,13 +383,30 @@ function goBeautify(): void {
         <el-table-column label="人数预估" width="100" align="center">
           <template #default="{ row }">{{ row.expectedAudience ?? '--' }}</template>
         </el-table-column>
+        <el-table-column label="活动开始" width="170">
+          <template #default="{ row }">{{ formatDateTime(row.startTime) }}</template>
+        </el-table-column>
+        <el-table-column label="活动结束" width="170">
+          <template #default="{ row }">{{ formatDateTime(row.endTime) }}</template>
+        </el-table-column>
+        <el-table-column label="活动状态" width="110" align="center">
+          <template #default="{ row }">
+            <el-tag
+              :type="ACTIVITY_STATUS_META[getActivityStatus(row.startTime, row.endTime)].tagType"
+              size="small"
+              effect="light"
+            >
+              {{ ACTIVITY_STATUS_META[getActivityStatus(row.startTime, row.endTime)].label }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="创建时间" width="170">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
         <el-table-column label="更新时间" width="170">
           <template #default="{ row }">{{ formatDateTime(row.updatedAt) }}</template>
         </el-table-column>
-        <!-- 操作列：三个按钮（编辑 / 活动码 / 数据码）+ 管理员删除，宽度 350px 保证不换行 -->
+        <!-- 操作列：四个按钮（编辑 / 活动码 / 数据码 / 删除），宽度 350px 保证不换行 -->
         <el-table-column label="操作" width="350" fixed="right" class-name="actions-cell">
           <template #default="{ row }">
             <el-button link type="primary" :icon="Edit" @click="goEdit(row.id)">
@@ -357,9 +418,7 @@ function goBeautify(): void {
             <el-button link type="primary" :icon="DataLine" @click="openQrDialog(row.id, 'data')">
               数据码
             </el-button>
-            <!-- 删除按钮仅管理员可见 -->
             <el-button
-              v-if="authStore.isAdmin"
               link
               type="danger"
               :icon="Delete"
@@ -386,6 +445,7 @@ function goBeautify(): void {
       v-if="qrActivity"
       :title="qrDialogTitle"
       width="min(520px, 96vw)"
+      class="qr-dialog"
       destroy-on-close
       align-center
     >
@@ -414,7 +474,7 @@ function goBeautify(): void {
           </p>
         </div>
       </div>
-      <template #footer">
+      <template #footer>
         <el-button :loading="scanChecking" @click="checkScanScore">扫码检测</el-button>
         <el-button @click="goBeautify">去美化</el-button>
         <el-button type="primary" :icon="Download" @click="downloadQrImage">下载二维码</el-button>
@@ -444,6 +504,18 @@ function goBeautify(): void {
 }
 
 /* ---------- 二维码弹窗 ---------- */
+/* 弹窗超高时 body 内部滚动，保证底部操作按钮始终可见 */
+:deep(.qr-dialog) {
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+}
+:deep(.qr-dialog .el-dialog__body) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .qr-editor__stage {
   width: 100%;
   max-width: 440px;

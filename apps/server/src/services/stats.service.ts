@@ -1,10 +1,20 @@
 import { env } from '../config/env'
+import { listActivitiesPagedByStatus } from '../repositories/activities.repository'
 import {
   loadMarketerStats,
+  loadMyActivityCounts,
   loadStatsOverview,
   loadTodayScanStat
 } from '../repositories/stats.repository'
-import type { AdminUser, MarketerStats, StatsOverview, TodayScanStat } from '../types/domain'
+import type {
+  ActivityListItem,
+  AdminUser,
+  MarketerStats,
+  MyActivityCounts,
+  PageResult,
+  StatsOverview,
+  TodayScanStat
+} from '../types/domain'
 import { resolveScope } from '../utils/scope'
 
 /**
@@ -31,4 +41,18 @@ export function getTodayScanStat(admin: AdminUser | undefined): Promise<TodaySca
  */
 export function getMarketerStats(): Promise<MarketerStats> {
   return loadMarketerStats()
+}
+
+/** 看板「我的活动」数量统计（按登录账号的数据可见范围） */
+export function getMyActivityCounts(admin: AdminUser | undefined): Promise<MyActivityCounts> {
+  return loadMyActivityCounts(resolveScope(admin))
+}
+
+/** 看板管理员活动列表（待开始 / 正在进行，按开始时间距当前远近排序、分页） */
+export function getActivityStatusList(
+  status: 'pending' | 'ongoing',
+  page: number,
+  pageSize: number
+): Promise<PageResult<ActivityListItem>> {
+  return listActivitiesPagedByStatus(status, page, pageSize)
 }

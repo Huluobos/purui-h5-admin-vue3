@@ -8,6 +8,7 @@ import adminAuthRouter from './routes/admin-auth.routes'
 import adminStatsRouter from './routes/admin-stats.routes'
 import adminSubmissionsRouter from './routes/admin-submissions.routes'
 import adminUsersRouter from './routes/admin-users.routes'
+import adminUploadRouter from './routes/admin-upload.routes'
 import entryRouter from './routes/entry.routes'
 import recognitionRouter from './routes/recognition.routes'
 import adminRecognitionRouter from './routes/admin-recognition.routes'
@@ -31,7 +32,7 @@ const corsOptions: CorsOptions = {
     }
     callback(new ApiError(ErrorCode.FORBIDDEN, '该来源未被允许跨域访问'))
   },
-  methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
   // 导出接口需要前端读取文件名，登录失效需要读取响应头
   exposedHeaders: ['Content-Disposition', 'X-Request-Id'],
@@ -75,6 +76,8 @@ export function createApp(): Express {
   app.use('/admin/activities', adminActivitiesRouter)
   // 后台验光识别结果（鉴权在路由内部）
   app.use('/admin/recognition', adminRecognitionRouter)
+  // 自建图片 CDN 上传（鉴权在路由内部）
+  app.use('/admin/upload', adminUploadRouter)
 
   // 404 与统一错误处理必须放在所有路由之后
   app.use(notFoundHandler)

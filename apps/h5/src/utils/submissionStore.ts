@@ -17,8 +17,10 @@ const PREFIX = 'h5:submitted:'
 /** 成功页需要的精简信息（和 home/index.vue 里写入的保持对齐） */
 export interface StoredSummary {
   activityId: string
-  /** 用户 id（entries 表行 id），验光报告解读页使用 */
+  /** 用户 id（entries 表行 id），仅兼容旧记录展示 */
   userId?: number
+  /** H5 用户访问凭证（64位随机hex），验光报告解读页鉴权使用 */
+  accessToken?: string
   recordId: string
   submittedAt: string
   personCount: number

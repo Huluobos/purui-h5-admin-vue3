@@ -62,6 +62,9 @@ export interface ActivityFieldConfig {
   isRequired: boolean
 }
 
+/** 活动状态：ongoing 正在进行 / pending 待开始 / expired 已过期 */
+export type ActivityStatus = 'ongoing' | 'pending' | 'expired'
+
 /** 营销活动详情 + 表单配置（H5 端使用，见契约 §5.3） */
 export interface MarketingActivity {
   /** 活动 ID */
@@ -74,8 +77,20 @@ export interface MarketingActivity {
   userName: string
   /** 宣发 logo URL（空串兜底） */
   logoUrl: string
-  /** 合作企业名称（空串兜底） */
+  /** 合作企业名称（空串兜底；与 companyLogoUrl 二选一，名称优先） */
   companyName: string
+  /** 合作企业 logo URL（空串兜底；仅 companyName 为空时展示） */
+  companyLogoUrl: string
+  /** 活动开始时间（ISO 8601，null 表示不限制） */
+  startTime: string | null
+  /** 活动结束时间（ISO 8601，null 表示不限制） */
+  endTime: string | null
+  /** 服务端计算的活动状态（H5 据此决定进入表单还是展示引流提示） */
+  activityStatus: ActivityStatus
+  /** 所属营销人员姓名（未开始/已过期时引流弹窗展示） */
+  marketerName: string
+  /** 所属营销人员微信二维码图片地址（未开始/已过期时引流弹窗展示） */
+  wechatQrcodeUrl: string
   /** 创建时间（ISO 8601） */
   createdAt: string
   /** 更新时间（ISO 8601） */
@@ -167,8 +182,10 @@ export interface BatchSubmitPayload {
 
 /** 批量提交响应里的一条人（家长 / 孩子各自返回一条） */
 export interface BatchSubmitPersonResult {
-  /** 用户 id（entries 表数据库行 id），验光单识别等后续功能凭此关联 */
+  /** 用户 id（entries 表数据库行 id），仅兼容旧记录展示 */
   id: number
+  /** H5 用户访问凭证（64位随机hex），验光单识别接口凭此鉴权 */
+  accessToken?: string
   /** 记录编号，后台按此查询 */
   recordId: string
   name: string

@@ -2,11 +2,13 @@ import { pool } from '../db/pool'
 import type {
   DistributionItem,
   MarketerStats,
+  MyActivityCounts,
   StatsOverview,
   TodayScanStat,
   TrendPoint
 } from '../types/domain'
 import { applyScope, type DataScope } from '../utils/scope'
+import { activityStatusCondition } from './activities.repository'
 
 /**
  * 看板统计数据访问层
@@ -265,5 +267,46 @@ export async function loadMarketerStats(): Promise<MarketerStats> {
   return {
     acquisition: acquisitionRows.map((row) => ({ label: row.name, value: Number(row.count) })),
     activityCount: activityRows.map((row) => ({ label: row.name, value: Number(row.count) }))
+  }
+}
+
+/**
+ * 看板「我的活动」数量统计（总数量 + 待开始 / 已过期 / 正在进行）
+ *
+ * 口径与活动列表的状态筛选完全一致：
+ *   - 只统计未软删除的活动；
+ *   - 三种状态使用 activityStatusCondition 生成条件，互斥且之和等于 total；
+ *   - 受 DataScope 约束：营销人员仅统计自己名下的活动。
+ * @param scope 数据可见范围
+ */
+export async function loadMyActivityCounts(scope: DataScope): Promise<MyActivityCounts> {
+  const conditions = ['a.deleted_at IS NULL']
+  const params: unknown[] = []
+  const placeholder = (value: unknown): string => {
+    params.push(value)
+    return `$${params.length}`
+  }
+  applyScope(conditions, scope, 'a.user_id', placeholder)
+
+  const { rows } = await pool.query<{
+    total: number
+    pending: number
+    expired: number
+    ongoing: number
+  }>(
+    `SELECT count(*)::bigint AS total,
+            count(*) FILTER (WHERE ${activityStatusCondition('pending')})::bigint AS pending,
+            count(*) FILTER (WHERE ${activityStatusCondition('expired')})::bigint AS expired,
+            count(*) FILTER (WHERE ${activityStatusCondition('ongoing')})::bigint AS ongoing
+       FROM marketing_activities a
+      WHERE ${conditions.join(' AND ')}`,
+    params
+  )
+  const row = rows[0]
+  return {
+    total: Number(row?.total ?? 0),
+    pending: Number(row?.pending ?? 0),
+    expired: Number(row?.expired ?? 0),
+    ongoing: Number(row?.ongoing ?? 0)
   }
 }

@@ -14,7 +14,7 @@ export type { EyeResult, OcrResultRecord, RecognizeResult }
 
 /** 上传验光单图片（同步等待结果，服务端约 1-3 秒返回） */
 export async function recognizeReceipt(payload: {
-  userId: number
+  accessToken: string
   image: string
   imageName?: string
 }): Promise<RecognizeResult> {
@@ -27,20 +27,20 @@ export async function recognizeReceipt(payload: {
 }
 
 /** 查询最近一次识别结果 */
-export async function fetchLatestRecognition(userId: number): Promise<OcrResultRecord | null> {
+export async function fetchLatestRecognition(accessToken: string): Promise<OcrResultRecord | null> {
   return request<OcrResultRecord | null>({
     url: '/entry/recognition/latest',
     method: 'GET',
-    params: { userId }
+    params: { accessToken }
   })
 }
 
 /** 查询全部识别历史 */
-export async function fetchRecognitionHistory(userId: number): Promise<OcrResultRecord[]> {
+export async function fetchRecognitionHistory(accessToken: string): Promise<OcrResultRecord[]> {
   return request<OcrResultRecord[]>({
     url: '/entry/recognition/history',
     method: 'GET',
-    params: { userId }
+    params: { accessToken }
   })
 }
 

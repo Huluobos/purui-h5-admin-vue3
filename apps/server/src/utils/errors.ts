@@ -23,10 +23,16 @@ export const ErrorCode = {
   RECORD_NOT_FOUND: 40401,
   /** 活动不存在（H5 按 activityId 取表单配置时返回） */
   ACTIVITY_NOT_FOUND: 40402,
+  /** 活动尚未开始，禁止提交与入场 */
+  ACTIVITY_NOT_STARTED: 42202,
+  /** 活动已过期，禁止提交与入场 */
+  ACTIVITY_EXPIRED: 42203,
   /** 账号已存在（新增用户时账号重复） */
   ACCOUNT_EXISTED: 40902,
   /** OCR 识别置信度太低或无可识别文字，前端提示重拍 */
   OCR_LOW_CONFIDENCE: 42201,
+  /** 请求过于频繁（公开接口限流，如 OCR 额度保护） */
+  RATE_LIMITED: 42901,
   /** 服务端内部错误 */
   SERVER_ERROR: 50000
 } as const
@@ -50,8 +56,11 @@ const HTTP_STATUS_BY_CODE: Record<number, number> = {
   [ErrorCode.ROUTE_NOT_FOUND]: 404,
   [ErrorCode.RECORD_NOT_FOUND]: 200,
   [ErrorCode.ACTIVITY_NOT_FOUND]: 200,
+  [ErrorCode.ACTIVITY_NOT_STARTED]: 200,
+  [ErrorCode.ACTIVITY_EXPIRED]: 200,
   [ErrorCode.ACCOUNT_EXISTED]: 200,
   [ErrorCode.OCR_LOW_CONFIDENCE]: 200,
+  [ErrorCode.RATE_LIMITED]: 429,
   [ErrorCode.SERVER_ERROR]: 500
 }
 

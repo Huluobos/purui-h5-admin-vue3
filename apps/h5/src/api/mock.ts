@@ -8,7 +8,7 @@ import type {
   MarketingActivity,
   PersonPayload
 } from '@/types/entry'
-import { clearSubmitted, getSubmitted } from '@/utils/submissionStore'
+import { getSubmitted } from '@/utils/submissionStore'
 import { ApiError } from './error'
 
 /**
@@ -86,8 +86,14 @@ export async function buildMockActivity(activityId: string): Promise<MarketingAc
     name: preset.name,
     userId: '1',
     userName: '张三',
-    logoUrl: 'https://cdn.shoppingm.cn/live//pr/logo/ccprykyy-logo.webp',
+    logoUrl: '/cdn/2026/12/default-logo-ccprykyy.webp',
     companyName: preset.companyName,
+    companyLogoUrl: '',
+    startTime: null,
+    endTime: null,
+    activityStatus: 'ongoing',
+    marketerName: '王莹莹',
+    wechatQrcodeUrl: '/cdn/2026/12/f99ba0f2674213a4558fbb1f38e83576.jpg',
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     fields: preset.fields,
@@ -265,32 +271,14 @@ export async function buildMockActivityData(activityId: string): Promise<Activit
  * - 从 usedMobiles 移除本批次用到的手机号（允许重新提交）
  * - 返回 deletedCount
  */
-export async function mockRevokeBatch(payload: {
-  activityId: string
-  requestId: string
-}): Promise<{ deletedCount: number }> {
-  await delay(120)
-  const cached = batchCache.get(payload.requestId)
-  let count = 0
-
-  if (cached) {
-    batchCache.delete(payload.requestId)
-    // 手机号从 usedMobiles 撤下（让用户可重新提交）
-    for (const r of cached) {
-      if (r.mobile) usedMobiles.delete(r.mobile)
-      count++
-    }
+/** mock 所属营销人员微信二维码 */
+export async function buildMockMarketingQrcode(
+  _accessToken: string
+): Promise<{ marketerName: string; wechatQrcodeUrl: string }> {
+  await delay(80)
+  return {
+    marketerName: '王莹莹',
+    wechatQrcodeUrl: '/cdn/2026/12/f99ba0f2674213a4558fbb1f38e83576.jpg'
   }
-
-  // 清除本地记录，让后续 getActivity 的 alreadySubmitted 重新判 false
-  clearSubmitted(payload.activityId)
-
-  if (count === 0) {
-    throw new ApiError(
-      API_ERROR_CODES.RECORD_NOT_FOUND,
-      '未找到可撤销的提交记录（可能已撤销或从未提交过）'
-    )
-  }
-
-  return { deletedCount: count }
 }
+

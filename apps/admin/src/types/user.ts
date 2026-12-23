@@ -16,6 +16,8 @@ export interface UserListItem {
   /** admin / user */
   role: 'admin' | 'user'
   isActive: boolean
+  /** 营销人员微信二维码图片地址（自建 CDN 相对路径，空串表示未设置） */
+  wechatQrcodeUrl: string
   /** 最近登录时间，首次创建时可能为 null/undefined */
   lastLoginAt?: string
   createdAt: string

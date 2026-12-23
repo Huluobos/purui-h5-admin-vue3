@@ -31,6 +31,9 @@ const FIELD_LABELS: Record<string, string> = {
   userId: '营销人员',
   logoUrl: '宣发 logo',
   companyName: '合作企业',
+  startTime: '活动开始时间',
+  endTime: '活动结束时间',
+  activityStatus: '活动状态',
   fields: '表单组件配置',
   componentId: '组件类型',
   isRequired: '是否必填',
@@ -38,7 +41,8 @@ const FIELD_LABELS: Record<string, string> = {
   persons: '人员列表',
   isChild: '是否孩子',
   // 用户管理
-  newPassword: '新密码'
+  newPassword: '新密码',
+  wechatQrcodeUrl: '微信二维码'
 }
 
 /** 取错误信息里的字段名（优先最内层字段） */

@@ -4,7 +4,7 @@ import { ApiError, ErrorCode } from '../utils/errors'
 import { logger } from '../utils/logger'
 
 /**
- * 百度智能云 OCR 服务：通用文字识别（标准含位置版）
+ * 百度智能云 OCR 服务：通用文字识别（高精度含位置版）
  *
  * - access_token 内存缓存，有效期内复用，避免每次请求都换取 token；
  * - 使用 Node 内置 fetch，不引入 axios/SDK 依赖；
@@ -14,11 +14,15 @@ import { logger } from '../utils/logger'
  */
 
 const TOKEN_URL = 'https://aip.baidubce.com/oauth/2.0/token'
-const OCR_URL = 'https://aip.baidubce.com/rest/2.0/ocr/v1/general'
+// 高精度含位置版：实拍小票上数字行密集，标准版会把 "-3.25-2.25" 拆成零散词条，
+// 高精度版能按整行返回，是这几个样张能稳定解析的关键。
+const OCR_URL = 'https://aip.baidubce.com/rest/2.0/ocr/v1/accurate'
 
 /** token 缓存：进程内单条即可，过期时间由百度返回（通常 30 天） */
 let cachedToken = ''
 let tokenExpiresAt = 0
+/** 单飞锁：多个并发请求同时遇到 token 过期时只换取一次，避免打爆百度鉴权接口 */
+let tokenRefreshPromise: Promise<string> | null = null
 
 /** 百度返回的错误结构 */
 interface BaiduError {
@@ -50,44 +54,55 @@ async function getAccessToken(): Promise<string> {
   if (cachedToken && now < tokenExpiresAt - 10 * 60 * 1000) {
     return cachedToken
   }
-
-  const { apiKey, secretKey } = env.baiduOcr
-  if (!apiKey || !secretKey) {
-    throw new ApiError(ErrorCode.SERVER_ERROR, 'OCR 服务未配置密钥，请联系管理员')
+  if (tokenRefreshPromise) {
+    return tokenRefreshPromise
   }
 
-  const url = new URL(TOKEN_URL)
-  url.searchParams.set('grant_type', 'client_credentials')
-  url.searchParams.set('client_id', apiKey)
-  url.searchParams.set('client_secret', secretKey)
+  tokenRefreshPromise = (async (): Promise<string> => {
+    const { apiKey, secretKey } = env.baiduOcr
+    if (!apiKey || !secretKey) {
+      throw new ApiError(ErrorCode.SERVER_ERROR, 'OCR 服务未配置密钥，请联系管理员')
+    }
 
-  let json: { access_token?: string; expires_in?: number } & BaiduError
+    const url = new URL(TOKEN_URL)
+    url.searchParams.set('grant_type', 'client_credentials')
+    url.searchParams.set('client_id', apiKey)
+    url.searchParams.set('client_secret', secretKey)
+
+    let json: { access_token?: string; expires_in?: number } & BaiduError
+    try {
+      const resp = await fetch(url.toString(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json;charset=UTF-8' },
+        body: '{}',
+        signal: AbortSignal.timeout(8000)
+      })
+      json = (await resp.json()) as typeof json
+    } catch (error) {
+      logger.error({ err: error }, '百度 OCR 换取 token 网络失败')
+      throw new ApiError(ErrorCode.SERVER_ERROR, 'OCR 服务连接失败，请稍后重试')
+    }
+
+    if (!json.access_token) {
+      logger.error({ resp: json }, '百度 OCR 换取 token 失败')
+      throw new ApiError(ErrorCode.SERVER_ERROR, 'OCR 服务鉴权失败，请联系管理员')
+    }
+
+    cachedToken = json.access_token
+    tokenExpiresAt = Date.now() + (json.expires_in ?? 2592000) * 1000
+    logger.info({ expiresIn: json.expires_in }, '百度 OCR token 已刷新')
+    return cachedToken
+  })()
+
   try {
-    const resp = await fetch(url.toString(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json;charset=UTF-8' },
-      body: '{}',
-      signal: AbortSignal.timeout(10000)
-    })
-    json = (await resp.json()) as typeof json
-  } catch (error) {
-    logger.error({ err: error }, '百度 OCR 换取 token 网络失败')
-    throw new ApiError(ErrorCode.SERVER_ERROR, 'OCR 服务连接失败，请稍后重试')
+    return await tokenRefreshPromise
+  } finally {
+    tokenRefreshPromise = null
   }
-
-  if (!json.access_token) {
-    logger.error({ resp: json }, '百度 OCR 换取 token 失败')
-    throw new ApiError(ErrorCode.SERVER_ERROR, 'OCR 服务鉴权失败，请联系管理员')
-  }
-
-  cachedToken = json.access_token
-  tokenExpiresAt = now + (json.expires_in ?? 2592000) * 1000
-  logger.info({ expiresIn: json.expires_in }, '百度 OCR token 已刷新')
-  return cachedToken
 }
 
 /**
- * 单次调用通用文字识别（标准含位置版）
+ * 单次调用通用文字识别（高精度含位置版）
  */
 async function callBaiduOcr(base64: string, detectDirection: boolean): Promise<OcrResult> {
   const token = await getAccessToken()
@@ -114,7 +129,7 @@ async function callBaiduOcr(base64: string, detectDirection: boolean): Promise<O
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
-      signal: AbortSignal.timeout(20000)
+      signal: AbortSignal.timeout(12000)
     })
     json = (await resp.json()) as typeof json
   } catch (error) {
