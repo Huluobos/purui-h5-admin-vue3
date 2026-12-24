@@ -4,15 +4,16 @@
  * 方案说明：
  * - 以设计稿宽度 375px 为基准，根字号 = 布局宽度 / 10，即 1rem = 37.5px；
  * 配合 postcss-pxtorem（rootValue: 37.5）实现「写 px、跑 rem」。
- * - 布局宽度取 min(视口宽度, 640)：手机竖屏正常等比放大；
- *   横屏、折叠屏展开、平板等大宽度场景下内容不会被拉伸到失真，超出部分由 #app 居中留白。
+ * - 布局宽度取 min(视口宽度, 430)：主流手机竖屏（320~430）等比缩放；
+ *   再宽（横屏、折叠屏展开、平板）不再放大，避免根字号冲到 64px 导致字号/按钮失真，
+ *   超出部分由 #app 居中留白。
  * - 单独维护 --vh 变量，替代 100vh 规避 iOS 地址栏收缩导致的高度跳动。
  */
 
 /** 设计稿宽度 */
 const DESIGN_WIDTH = 375
-/** 最大布局宽度（超过后不再放大，保证横屏/折叠屏可读性） */
-const MAX_LAYOUT_WIDTH = 640
+/** 最大布局宽度（约等于主流大屏手机宽度；横屏/平板不再继续放大） */
+const MAX_LAYOUT_WIDTH = 430
 
 let lastWidth = 0
 let frameId = 0
@@ -28,7 +29,11 @@ function updateViewportUnit(): void {
  */
 function applyRootFontSize(force = false): void {
   const docEl = document.documentElement
-  const width = docEl.clientWidth || window.innerWidth || DESIGN_WIDTH
+  const baseWidth = docEl.clientWidth || window.innerWidth || DESIGN_WIDTH
+  // 折叠屏展开/折叠动画、鸿蒙分屏/悬浮窗切换时，visualViewport 可能先于 clientWidth 收窄，
+  // 取二者较小值可避免按旧宽度计算根字号导致短暂溢出（键盘弹出只改高度，不影响宽度）
+  const vvWidth = window.visualViewport?.width || Infinity
+  const width = Math.min(baseWidth, vvWidth)
 
   // 宽度未变化时只更新 --vh：iOS 弹出键盘也会触发 resize，
   // 若此时重算根字号会导致页面整体缩放抖动

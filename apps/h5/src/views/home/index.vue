@@ -13,7 +13,7 @@ import {
   type FormDraft,
   type MarketingActivity
 } from '@/types/entry'
-import { getSubmitted, saveSubmitted } from '@/utils/submissionStore'
+import { getSubmitted, saveSessionSummary, saveSubmitted } from '@/utils/submissionStore'
 import {
   buildPersons,
   createRequestId,
@@ -114,7 +114,7 @@ async function loadActivity(): Promise<void> {
       : null
     if (submitted) {
       // 写入 sessionStorage 供成功页读取（同首次提交流程一致）
-      sessionStorage.setItem('entry_success_summary', JSON.stringify(submitted))
+      saveSessionSummary(submitted)
       await router.replace({
         name: 'success',
         query: { summary: '1', canResubmit: '1' }
@@ -191,7 +191,7 @@ async function handleSubmit(): Promise<void> {
       /** 批次幂等键，success 页"再次提交"时带回去 revoke */
       batchRequestId: batchRequestId.value
     }
-    sessionStorage.setItem('entry_success_summary', JSON.stringify(summary))
+    saveSessionSummary(summary)
     // 同时存 localStorage，支持下次扫码进来直接跳成功页
     saveSubmitted(summary.activityId, summary)
     await router.replace({
@@ -404,7 +404,7 @@ async function handleSubmit(): Promise<void> {
 
 <style scoped>
 .home-page {
-  min-height: 100vh;
+  min-height: calc(var(--vh, 1vh) * 100);
   min-height: 100dvh;
   background-color: var(--color-bg);
 }

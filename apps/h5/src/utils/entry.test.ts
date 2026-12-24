@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { API_ERROR_CODES } from '@/types/api'
+import { readSessionSummary, saveSessionSummary } from './submissionStore'
 import {
   createEmptyDraft,
   type ActivityFieldConfig,
@@ -327,5 +328,40 @@ describe('resolveActivityStatus · H5 活动状态兜底', () => {
   it('formatActivityTime 输出 YYYY-MM-DD HH:mm:ss 或空串', () => {
     expect(formatActivityTime('2026-12-23T12:00:00+08:00')).toBe('2026-12-23 12:00:00')
     expect(formatActivityTime(null)).toBe('')
+  })
+})
+
+/** 无痕模式 / 微信 WebView 禁用 sessionStorage 时不能中断提交与跳转 */
+describe('sessionStorage 安全封装', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('存储可用时正常写入与读取', () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('sessionStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v) },
+      removeItem: (k: string) => { store.delete(k) }
+    })
+    saveSessionSummary({ recordId: 'R1' })
+    expect(readSessionSummary<{ recordId: string }>()?.recordId).toBe('R1')
+  })
+
+  it('隐私模式抛异常时不中断主流程', () => {
+    vi.stubGlobal('sessionStorage', {
+      getItem: () => { throw new Error('SecurityError') },
+      setItem: () => { throw new Error('QuotaExceededError') },
+      removeItem: () => { throw new Error('SecurityError') }
+    })
+    expect(() => saveSessionSummary({ recordId: 'R2' })).not.toThrow()
+    expect(readSessionSummary()).toBeNull()
+  })
+
+  it('损坏数据返回 null 而不抛错', () => {
+    vi.stubGlobal('sessionStorage', {
+      getItem: () => '{bad json',
+      setItem: () => undefined,
+      removeItem: () => undefined
+    })
+    expect(readSessionSummary()).toBeNull()
   })
 })

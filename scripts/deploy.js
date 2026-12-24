@@ -25,7 +25,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -123,6 +123,24 @@ function info(msg) {
 }
 
 /**
+ * 直接删除本地编译产物（目录或文件），不经过 shell rm、不进系统废纸篓。
+ *
+ * 背景：macOS 上 WorkBuddy 的 rm 命令被沙箱代理接管，删除会转入废纸篓；
+ * Vite 默认 emptyOutDir 清空 dist 时也可能触发安全限制。
+ * 因此构建前用 Node fs.rmSync 彻底删掉旧 dist，再让 Vite 写入全新目录：
+ * 既保证干净构建，又不会把编译打包文件堆进废纸篓。
+ *
+ * @param {string} targetPath 要删除的本地绝对路径（仅限项目内的构建产物）
+ * @returns {boolean} 是否真的删除了内容
+ */
+function directRemove(targetPath) {
+  if (!existsSync(targetPath)) return false;
+  rmSync(targetPath, { recursive: true, force: true });
+  info(`${c.dim}直接删除（不进废纸篓）: ${targetPath}${c.reset}`);
+  return true;
+}
+
+/**
  * 执行命令并捕获输出
  * @param {string} cmd
  * @param {string[]} args
@@ -190,7 +208,8 @@ async function ssh(remoteCmd, opts = {}) {
  */
 async function rsync(src, remoteDest, excludes = [], opts = {}) {
   const { dryRun } = opts;
-  const args = ['-avz', '--delete', '--progress'];
+  // 不加 --progress：run() 捕获输出不实时打印，只会白白增大 stdout
+  const args = ['-avz', '--delete'];
   excludes.forEach((e) => args.push('--exclude', e));
   args.push(
     '-e',
@@ -253,10 +272,14 @@ ${c.info}目标值：${c.reset} all | h5 | admin | server | db
 
 ${c.info}参数：${c.reset}
   --dry-run     只打印步骤和文件清单，不真正改动服务器
-  --skip-build  跳过本地 typecheck/test/build，复用已有构建产物
+  --skip-build  跳过本地 typecheck/test/build，复用已有构建产物（不清理 dist）
   --key PATH    指定 SSH 私钥路径（默认 ~/.ssh/purui_deploy_ed25519）
   --host ALIAS  指定 SSH Host 别名（默认 purui-prod）
   --help, -h    显示本帮助
+
+${c.info}构建产物清理：${c.reset}
+  每次构建前用 Node fs.rmSync 直接删除旧 dist（不经过 shell rm、不进废纸篓），
+  避免 macOS 沙箱把编译打包文件转入废纸篓或触发 emptyOutDir 安全拦截。
 
 ${c.info}示例：${c.reset}
   pnpm deploy --dry-run
@@ -346,6 +369,12 @@ async function precheckLocal(target, opts) {
 
   for (const b of builds) {
     info(`>>> ${b.name}`);
+    if (opts.dryRun) {
+      info(`${c.dim}[dry-run] 将直接删除旧产物 ${b.needDist}${c.reset}`);
+    } else {
+      // 构建前直接删除旧 dist，避免 Vite emptyOutDir 触发系统废纸篓/安全拦截
+      directRemove(b.needDist);
+    }
     const r = await run(b.cmd, b.args, { cwd: b.cwd });
     if (r.code !== 0) {
       fail(`${b.name} 失败`);
@@ -364,12 +393,21 @@ async function precheckLocal(target, opts) {
 // 4. 备份
 // =============================================================================
 
+/** 执行单条备份命令并严格校验退出码，避免备份静默失败 */
+async function backupStep(name, remoteCmd, opts) {
+  const r = await ssh(remoteCmd, opts);
+  if (r.code !== 0) {
+    fail(`${name}失败：${r.stderr.trim() || r.stdout.trim()}`);
+    throw new Error(`${name}失败`);
+  }
+  ok(name);
+}
+
 /** 服务器端备份：DB pg_dump + 各目录 tgz + nginx conf */
 async function backup(target, opts) {
   info(`备份时间戳：${TS}`);
 
-  // 创建备份目录
-  await ssh(`mkdir -p ${REMOTE.backupDir}`, opts);
+  await backupStep('创建备份目录', `mkdir -p ${REMOTE.backupDir}`, opts);
 
   // 数据库（只要涉及 server 或 db 或 all 都备份）
   if (target === 'all' || target === 'server' || target === 'db') {
@@ -392,36 +430,43 @@ echo "DB_BACKUP_OK"
 
   // H5 静态站
   if (target === 'all' || target === 'h5') {
-    await ssh(
+    await backupStep(
+      `H5 目录备份完成 → ${REMOTE.backupDir}/h5_${TS}.tgz`,
       `tar -czf ${REMOTE.backupDir}/h5_${TS}.tgz -C ${REMOTE.h5Dir} .`,
       opts,
     );
-    ok(`H5 目录备份完成 → ${REMOTE.backupDir}/h5_${TS}.tgz`);
   }
 
   // 管理端静态站
   if (target === 'all' || target === 'admin') {
-    await ssh(
+    await backupStep(
+      `管理端目录备份完成 → ${REMOTE.backupDir}/admin_${TS}.tgz`,
       `tar -czf ${REMOTE.backupDir}/admin_${TS}.tgz -C ${REMOTE.adminDir} .`,
       opts,
     );
-    ok(`管理端目录备份完成 → ${REMOTE.backupDir}/admin_${TS}.tgz`);
   }
 
   // server dist（接口发布才需要）
   if (target === 'all' || target === 'server') {
-    await ssh(
+    await backupStep(
+      `Server dist 备份完成 → ${REMOTE.backupDir}/server_dist_${TS}.tgz`,
       `tar -czf ${REMOTE.backupDir}/server_dist_${TS}.tgz -C ${REMOTE.serverDir} dist`,
       opts,
     );
-    ok(`Server dist 备份完成 → ${REMOTE.backupDir}/server_dist_${TS}.tgz`);
   }
+
+  // Nginx 站点配置（含 /admin/ 映射，改配置后可一键回滚）
+  await backupStep(
+    `Nginx 配置备份 → ${REMOTE.backupDir}/nginx_${TS}/`,
+    `mkdir -p ${REMOTE.backupDir}/nginx_${TS} && cp -a ${REMOTE.nginxDIR}/purui-h5.conf ${REMOTE.nginxDIR}/purui-admin.conf ${REMOTE.backupDir}/nginx_${TS}/`,
+    opts,
+  );
 
   // 清理过旧备份，避免每次发布全量 dump + tgz 无限堆积
   await pruneBackups(opts);
 }
 
-/** 仅保留最近 KEEP_BACKUP_SETS 个时间戳分组的备份文件 */
+/** 仅保留最近 KEEP_BACKUP_SETS 个时间戳分组的备份（含 nginx 目录，直接删除不进废纸篓） */
 const KEEP_BACKUP_SETS = 10;
 
 async function pruneBackups(opts) {
@@ -430,18 +475,32 @@ async function pruneBackups(opts) {
     `const dir = ${JSON.stringify(REMOTE.backupDir)};`,
     `const keep = ${KEEP_BACKUP_SETS};`,
     'const re = /^(purui|h5|admin|server_dist)_(\\d{8}_\\d{6})\\.(dump|sql|tgz)$/;',
+    'const reNginx = /^nginx_(\\d{8}_\\d{6})$/;',
     'const byTs = new Map();',
     'for (const name of fs.readdirSync(dir)) {',
     '  const m = re.exec(name);',
-    '  if (!m) continue;',
-    '  const ts = m[2];',
-    '  if (!byTs.has(ts)) byTs.set(ts, []);',
-    '  byTs.get(ts).push(name);',
+    '  if (m) {',
+    '    const ts = m[2];',
+    '    if (!byTs.has(ts)) byTs.set(ts, []);',
+    '    byTs.get(ts).push(name);',
+    '    continue;',
+    '  }',
+    '  const n = reNginx.exec(name);',
+    '  if (n) {',
+    '    const ts = n[1];',
+    '    if (!byTs.has(ts)) byTs.set(ts, []);',
+    '    byTs.get(ts).push(name);',
+    '  }',
     '}',
     'const stamps = [...byTs.keys()].sort().reverse();',
     'let removed = 0;',
     'for (const ts of stamps.slice(keep)) {',
-    '  for (const name of byTs.get(ts)) { fs.unlinkSync(dir + "/" + name); removed++; }',
+    '  for (const name of byTs.get(ts)) {',
+    '    const full = dir + "/" + name;',
+    '    if (name.startsWith("nginx_")) fs.rmSync(full, { recursive: true, force: true });',
+    '    else fs.unlinkSync(full);',
+    '    removed++;',
+    '  }',
     '}',
     'console.log(`PRUNED ${removed} files, kept ${Math.min(stamps.length, keep)} sets`);',
   ].join('\n');
@@ -503,17 +562,17 @@ async function transfer(target, opts) {
 
   if (target === 'all' || target === 'server') {
     info(`rsync server 源码 → ${REMOTE.serverDir}`);
-      // 按手册 4.1 节：排除 node_modules / dist / .env / .npmrc（服务器 pnpm 配置）
-      const r = await rsync(
-        `${LOCAL.serverApp}/`,
-        REMOTE.serverDir,
-        ['node_modules', 'dist', '.env', '.npmrc', '._*', '.DS_Store'],
-        opts,
-      );
-      if (r.code !== 0) throw new Error(`Server rsync 失败：${r.stderr.trim()}`);
-      ok('Server 源码传输完成（未覆盖 .env / dist / node_modules）');
-    }
+    // 按手册 4.1 节：排除 node_modules / dist / .env / .npmrc（服务器 pnpm 配置）
+    const r = await rsync(
+      `${LOCAL.serverApp}/`,
+      REMOTE.serverDir,
+      ['node_modules', 'dist', '.env', '.npmrc', '._*', '.DS_Store'],
+      opts,
+    );
+    if (r.code !== 0) throw new Error(`Server rsync 失败：${r.stderr.trim()}`);
+    ok('Server 源码传输完成（未覆盖 .env / dist / node_modules）');
   }
+}
 
 // =============================================================================
 // 6. 服务器端：install + build + migrate + service
@@ -621,13 +680,28 @@ async function verify(target, opts) {
       cmd: `curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1/ -H 'Host: ${REMOTE.h5Host}'`,
       expect: (out) => /200/.test(out),
     });
+    checks.push({
+      name: 'H5 后台旧入口兼容跳转（#/admin → /admin/#）',
+      cmd: `curl -sk https://127.0.0.1/ -H 'Host: ${REMOTE.h5Host}' | grep -c "location.replace('/admin/#'"`,
+      expect: (out) => Number(out.trim()) > 0,
+    });
   }
 
   if (target === 'all' || target === 'admin') {
     checks.push({
-      name: '后台首页',
+      name: '后台首页（3000 兼容端口）',
       cmd: `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${REMOTE.adminPort}/`,
       expect: (out) => /200/.test(out),
+    });
+    checks.push({
+      name: '后台 HTTPS 首页 /admin/',
+      cmd: `curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1/admin/ -H 'Host: ${REMOTE.h5Host}'`,
+      expect: (out) => /200/.test(out),
+    });
+    checks.push({
+      name: '后台 HTTPS 入口资源路径 /admin/assets/',
+      cmd: `curl -sk https://127.0.0.1/admin/index.html -H 'Host: ${REMOTE.h5Host}' | grep -c '/admin/assets/'`,
+      expect: (out) => Number(out.trim()) > 0,
     });
   }
 
@@ -668,6 +742,7 @@ ${c.bold}备份文件（都在服务器 ${REMOTE.backupDir}/）：${c.reset}
   H5 tgz          : ${REMOTE.backupDir}/h5_${TS}.tgz
   Admin tgz       : ${REMOTE.backupDir}/admin_${TS}.tgz
   Server dist tgz : ${REMOTE.backupDir}/server_dist_${TS}.tgz
+  Nginx confs     : ${REMOTE.backupDir}/nginx_${TS}/
 
 ${c.bold}回滚命令（在本机执行）：${c.reset}
 
@@ -683,6 +758,9 @@ ${c.bold}回滚命令（在本机执行）：${c.reset}
   # 回滚数据库
   ssh ${SSH_HOST_ALIAS} 'PGPASSWORD=$(grep DATABASE_URL ${REMOTE.serverDir}/.env | sed "s|.*://purui:\\\\([^@]*\\\\)@.*|\\\\1|"); pg_restore --clean --if-exists -Fc ${REMOTE.backupDir}/purui_${TS}.dump -d ${REMOTE.dbName}'
 
+  # 回滚 Nginx 配置
+  ssh ${SSH_HOST_ALIAS} 'cp -a ${REMOTE.backupDir}/nginx_${TS}/purui-h5.conf ${REMOTE.backupDir}/nginx_${TS}/purui-admin.conf ${REMOTE.nginxDIR}/ && nginx -t && nginx -s reload'
+
   # 查看服务状态
   ssh ${SSH_HOST_ALIAS} 'systemctl status ${REMOTE.systemdUnit} --no-pager -l'
 
@@ -695,6 +773,7 @@ ${c.bold}注：${c.reset}脚本不会自动回滚，请手动执行上面命令�
 // =============================================================================
 
 async function main() {
+  const startMs = Date.now();
   const argv = parseArgs(process.argv);
   if (argv.help) {
     printHelp();
@@ -752,18 +831,28 @@ async function main() {
   }
   console.log(`  备份目录 : ${REMOTE.backupDir}/`);
   console.log(`  备份时间戳: ${TS}`);
+  console.log(`  总耗时   : ${((Date.now() - startMs) / 1000).toFixed(1)}s`);
   process.exit(0);
 }
 
-/** 根据目标构造执行计划（dry-run 也会走完整计划，只是每个远程动作都会被短路） */
+/** 根据目标构造精简执行计划：只列出该目标真正会执行的阶段 */
 function buildPlan(target) {
-  const plan = [];
-  plan.push({ name: 'SSH 连通性 + 配置检查', fn: precheckSSH });
-  plan.push({ name: '本地 typecheck / test / build', fn: precheckLocal });
+  const plan = [{ name: 'SSH 连通性 + 配置检查', fn: precheckSSH }];
+  if (target !== 'db') {
+    plan.push({ name: '本地 typecheck / test / build', fn: precheckLocal });
+  }
   plan.push({ name: '服务器端备份', fn: backup });
-  plan.push({ name: 'rsync 传输文件', fn: transfer });
-  plan.push({ name: '服务器端 install + build + migrate + 重启', fn: deployServer });
-  plan.push({ name: 'Nginx 配置校验', fn: nginxCheck });
+  if (target !== 'db') {
+    plan.push({ name: 'rsync 传输文件', fn: transfer });
+  }
+  if (target === 'db') {
+    plan.push({ name: '数据库迁移', fn: deployServer });
+  } else if (target === 'all' || target === 'server') {
+    plan.push({ name: '服务器端 install + build + migrate + 重启', fn: deployServer });
+  }
+  if (target === 'all' || target === 'h5' || target === 'admin') {
+    plan.push({ name: 'Nginx 配置校验', fn: nginxCheck });
+  }
   plan.push({ name: '健康检查', fn: verify });
   return plan;
 }

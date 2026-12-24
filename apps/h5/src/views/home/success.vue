@@ -3,7 +3,13 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BrandHeader from '@/components/BrandHeader.vue'
 import WechatQrcodeDialog from '@/components/WechatQrcodeDialog.vue'
-import { clearSubmitted, getLatestSubmitted, getSubmitted } from '@/utils/submissionStore'
+import {
+  clearSubmitted,
+  getLatestSubmitted,
+  getSubmitted,
+  readSessionSummary,
+  saveSessionSummary
+} from '@/utils/submissionStore'
 
 /**
  * 批量提交成功页
@@ -62,15 +68,8 @@ const canResubmit = computed(() => route.query.canResubmit === '1')
  */
 function restoreSummary(): SuccessSummary | null {
   // ① sessionStorage
-  try {
-    const raw = sessionStorage.getItem('entry_success_summary')
-    if (raw) {
-      const parsed = JSON.parse(raw) as SuccessSummary
-      if (parsed && parsed.recordId) return parsed
-    }
-  } catch {
-    // 忽略损坏数据，继续兜底
-  }
+  const parsed = readSessionSummary<SuccessSummary>()
+  if (parsed && parsed.recordId) return parsed
   // ② localStorage 按 activityId
   const routeActivityId = (route.query.activityId as string) ||
     (route.params.activityId as string) || ''
@@ -86,11 +85,7 @@ onMounted(() => {
   summary.value = restored
   if (restored) {
     // 回写，保证从识别页返回、刷新等场景仍可读到
-    try {
-      sessionStorage.setItem('entry_success_summary', JSON.stringify(restored))
-    } catch {
-      // 忽略
-    }
+    saveSessionSummary(restored)
   }
 })
 
@@ -236,7 +231,7 @@ function handleResubmit(): void {
 
 <style scoped>
 .success-page {
-  min-height: 100vh;
+  min-height: calc(var(--vh, 1vh) * 100);
   min-height: 100dvh;
   background-color: var(--color-bg);
 }

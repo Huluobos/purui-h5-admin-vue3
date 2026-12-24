@@ -75,9 +75,18 @@ export function compressImageToBase64(file: File, maxEdge = 2400, quality = 0.9)
         ctx.fillStyle = '#ffffff'
         ctx.fillRect(0, 0, width, height)
         ctx.drawImage(img, 0, 0, width, height)
-        const dataUrl = canvas.toDataURL('image/jpeg', quality)
-        const comma = dataUrl.indexOf(',')
-        resolve(comma > 0 ? dataUrl.slice(comma + 1) : '')
+        try {
+          // 老款 iOS / 低内存 Android 在 canvas 超限或内存不足时会返回 'data:,' 或直接抛异常
+          const dataUrl = canvas.toDataURL('image/jpeg', quality)
+          const comma = dataUrl.indexOf(',')
+          if (comma <= 0 || dataUrl.length <= comma + 1) {
+            reject(new Error('图片处理失败，请重新拍摄或选择较小的图片'))
+            return
+          }
+          resolve(dataUrl.slice(comma + 1))
+        } catch {
+          reject(new Error('图片内存不足或格式不支持，请重新拍摄或选择图片'))
+        }
       }
       img.src = reader.result as string
     }

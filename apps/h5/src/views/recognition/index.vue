@@ -7,7 +7,11 @@ import {
   recognizeReceipt
 } from '@/api/recognition'
 import type { EyeResult, OcrResultRecord, ReceiptResult } from '@/types/recognition'
-import { getSubmitted, getLatestSubmitted } from '@/utils/submissionStore'
+import {
+  getSubmitted,
+  getLatestSubmitted,
+  readSessionSummary
+} from '@/utils/submissionStore'
 import BrandHeader from '@/components/BrandHeader.vue'
 import RecognitionDetail from '@/components/RecognitionDetail.vue'
 import WechatQrcodeDialog from '@/components/WechatQrcodeDialog.vue'
@@ -62,14 +66,7 @@ onMounted(() => {
     accessToken.value = stored.accessToken
   }
   // 品牌信息：优先 sessionStorage，其次 localStorage
-  let brand: { companyName?: string; activityName?: string; logoUrl?: string } | null = null
-  try {
-    const raw = sessionStorage.getItem('entry_success_summary')
-    if (raw) brand = JSON.parse(raw) as typeof brand
-  } catch {
-    // 忽略
-  }
-  brand = brand || stored
+  const brand = readSessionSummary<{ companyName?: string; activityName?: string; logoUrl?: string }>() || stored
   brandName.value = brand?.companyName || brand?.activityName || '验光报告解读'
   brandLogo.value = brand?.logoUrl || ''
   if (accessToken.value) void loadHistory()
@@ -173,11 +170,11 @@ function resultSummary(eye: EyeResult | null): string {
           <h2 class="section-title">上传验光小票</h2>
           <p class="section-tip">请拍摄电脑验光仪打印的小票，确保文字清晰、完整入镜。</p>
 
+          <!-- 不设置 capture：iOS 会弹出「拍照 / 照片图库」选择菜单，而非直接调起相机 -->
           <input
             ref="fileInput"
             type="file"
             accept="image/*"
-            capture="environment"
             class="hidden-input"
             @change="handleFileChange"
           />
@@ -264,7 +261,7 @@ function resultSummary(eye: EyeResult | null): string {
 
 <style scoped>
 .recognition-page {
-  min-height: 100vh;
+  min-height: calc(var(--vh, 1vh) * 100);
   min-height: 100dvh;
   background-color: var(--color-bg);
 }

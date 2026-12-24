@@ -13,25 +13,46 @@
     <title>%VITE_APP_TITLE%</title>
     <script>
       /**
-       * 首屏 rem 根字号预置脚本（内联执行，避免 JS 加载完成前出现布局跳动）
-       * 规则与 src/utils/flexible.ts 完全一致：
-       *   根字号 = min(视口宽度, 640) / 10
-       * 限制最大 640px 是为了折叠屏展开、平板、横屏时内容不被过度放大。
+       * 后台旧入口兼容：#/admin/xxxxx → /admin/#/xxxxx
+       * hash 不会发送到服务端，Nginx 无法按 #/admin 分流，
+       * 因此在 H5 入口最早阶段把用户引导到后台子目录的 hash 路由。
        */
       ;(function () {
-        var MAX_WIDTH = 640
+        var hash = location.hash || ''
+        if (hash.indexOf('#/admin') === 0) {
+          var rest = hash.slice(1).replace(/^\/admin(?=\/|\?|$)/, '') || '/'
+          location.replace('/admin/#' + rest)
+        }
+      })()
+    </script>
+    <script>
+      /**
+       * 首屏 rem 根字号预置脚本（内联执行，避免 JS 加载完成前出现布局跳动）
+       * 规则与 src/utils/flexible.ts 完全一致：
+       *   根字号 = min(视口宽度, 430) / 10
+       * 限制最大 430px 是为了横屏、折叠屏展开、平板时内容不被过度放大。
+       */
+      ;(function () {
+        var MAX_WIDTH = 430
         function apply() {
-          var width = document.documentElement.clientWidth || window.innerWidth || 375
-          var size = Math.min(width, MAX_WIDTH) / 10
-          document.documentElement.style.fontSize = size + 'px'
+          var doc = document.documentElement
+          var baseWidth = doc.clientWidth || window.innerWidth || 375
+          var vvWidth = window.visualViewport && window.visualViewport.width
+          var width = Math.min(baseWidth, vvWidth || Infinity)
+          doc.style.fontSize = Math.min(width, MAX_WIDTH) / 10 + 'px'
+          doc.style.setProperty('--vh', window.innerHeight / 100 + 'px')
+          doc.dataset.orientation = width >= window.innerHeight ? 'landscape' : 'portrait'
         }
         apply()
-        // 横竖屏切换、折叠屏展开/折叠都会触发 resize，这里做一次防抖处理
+        // 横竖屏切换、折叠屏展开/折叠、鸿蒙分屏都会触发 resize，这里做一次防抖处理
         var timer = 0
-        window.addEventListener('resize', function () {
+        function schedule() {
           clearTimeout(timer)
           timer = setTimeout(apply, 60)
-        })
+        }
+        window.addEventListener('resize', schedule)
+        window.addEventListener('orientationchange', schedule)
+        if (window.visualViewport) window.visualViewport.addEventListener('resize', schedule)
       })()
     </script>
     <style>

@@ -27,8 +27,12 @@
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
 
-  /* 最大内容宽度：与 flexible.ts 的 MAX_LAYOUT_WIDTH 保持一致 */
-  --app-max-width: 640px;
+  /*
+   * 最大内容宽度：与 flexible.ts 的 MAX_LAYOUT_WIDTH 保持一致。
+   * 用大写 P 跳过 postcss-pxtorem 换算，锁定为物理 430px；
+   * 若被转成 rem，折叠屏/平板下会随根字号放大到 493px，导致布局超出设计宽度。
+   */
+  --app-max-width: 430Px;
 }
 
 * {
@@ -42,25 +46,43 @@ body {
   height: 100%;
 }
 
+html {
+  /* iOS 横屏会自动放大字体，需设在 html 上才稳定生效 */
+  -webkit-text-size-adjust: 100%;
+}
+
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
-    'Helvetica Neue', Helvetica, Arial, sans-serif;
+  /* 鸿蒙 NEXT 使用 HarmonyOS Sans，显式声明避免落到无衬线兜底字体 */
+  font-family: 'HarmonyOS Sans SC', 'HarmonyOS Sans', -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
   font-size: 14px;
   line-height: 1.5;
   color: var(--color-text);
   background-color: var(--color-bg);
   /* 禁用点击高亮与长按选择，更接近原生 App 手感 */
   -webkit-tap-highlight-color: transparent;
-  -webkit-text-size-adjust: 100%;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
+  overscroll-behavior-y: contain;
+}
+
+/*
+ * iOS Safari 对字号小于 16px 的输入框在聚焦时会自动放大页面，
+ * 且部分 Android WebView 同样有此行为，固定 16Px（大写 P 跳过 pxtorem 换算）避免抖动。
+ * 用 body 前缀提高优先级以覆盖 Vant .van-field__control 的默认 14px。
+ */
+body input,
+body textarea,
+body select,
+body .van-field__control {
+  font-size: 16Px;
 }
 
 /* 应用容器：大屏（横屏、平板、折叠屏展开）下居中并限制最大宽度，避免内容被拉伸 */
 #app {
   max-width: var(--app-max-width);
-  min-height: 100vh;
-  /* dvh 跟随浏览器工具栏动态变化，不支持的机型回退到上面的 100vh */
+  /* --vh 由 flexible.ts / index.html 内联脚本维护，兼容不支持 dvh 的旧 iOS / Android */
+  min-height: calc(var(--vh, 1vh) * 100);
   min-height: 100dvh;
   margin: 0 auto;
   background-color: var(--color-bg);
@@ -82,10 +104,12 @@ img {
 
 /* 页面通用布局 */
 .page {
-  min-height: 100vh;
+  min-height: calc(var(--vh, 1vh) * 100);
   min-height: 100dvh;
-  padding: 16px;
-  /* 底部预留安全区，避免按钮被 iPhone 底部横条遮挡 */
+  /* 顶部/底部均预留安全区，兼容刘海屏与 standalone/PWA 全屏模式 */
+  padding-top: calc(16px + var(--safe-top));
+  padding-left: 16px;
+  padding-right: 16px;
   padding-bottom: calc(16px + var(--safe-bottom));
 }
 
@@ -116,28 +140,17 @@ img {
   border-width: 1px;
 }
 
-/* 横屏：适当压缩纵向留白，提升可视区域利用率 */
+/* 横屏：适当压缩纵向留白，同时保留安全区（不要覆盖掉 safe-bottom） */
 @media (orientation: landscape) {
   .page {
-    padding: 10px 16px;
+    padding-top: calc(10px + var(--safe-top));
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-bottom: calc(10px + var(--safe-bottom));
   }
   .card {
     padding: 12px;
   }
 }
 
-/* 折叠屏展开 / 平板等宽屏：双列展示内容，减少上下滚动 */
-@media (min-width: 600px) {
-  .page--grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-    align-content: start;
-  }
-  .page--grid > .card {
-    margin-bottom: 0;
-  }
-  .page--grid > .card--full {
-    grid-column: 1 / -1;
-  }
-}
+/* 折叠屏展开 / 平板等宽屏统一由 #app 限宽 430Px 居中展示，不随视口拉伸 */

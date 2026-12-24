@@ -5,6 +5,7 @@ import { showToast } from 'vant/es/toast'
 import 'vant/es/popup/style'
 import 'vant/es/toast/style'
 import { getMarketingQrcode } from '@/api/entry'
+import { isLimitedDownloadEnv } from '@/utils/env'
 
 /**
  * 营销人员微信二维码弹窗（H5 咨询入口统一使用）
@@ -106,6 +107,11 @@ watch(
 /** 保存二维码图片到本地，便于在微信中「扫一扫」 */
 async function saveQrcode(): Promise<void> {
   if (!qrUrl.value || saving.value) return
+  if (isLimitedDownloadEnv()) {
+    window.open(qrUrl.value, '_blank')
+    showToast('请长按图片保存后使用微信扫一扫')
+    return
+  }
   saving.value = true
   try {
     const resp = await fetch(qrUrl.value)
@@ -118,7 +124,8 @@ async function saveQrcode(): Promise<void> {
     document.body.appendChild(link)
     link.click()
     link.remove()
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500)
+    // 延迟释放：部分 Android WebView 在下载真正开始前就会读取 blob
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 3000)
     showToast('已保存，可在微信中扫一扫')
   } catch {
     // 部分浏览器不支持 a.download，退而打开原图供长按保存
@@ -227,8 +234,13 @@ async function saveQrcode(): Promise<void> {
 .qr-popup {
   width: min(86vw, 336px);
   max-width: 336px;
-  overflow: hidden;
+  /* 小屏/横屏下允许弹窗滚动，避免保存按钮被裁切且无法触达 */
+  max-height: calc(var(--vh, 1vh) * 100 - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overflow-x: hidden;
   background: transparent;
+  -webkit-overflow-scrolling: touch;
 }
 
 .qr-card {

@@ -89,3 +89,29 @@ export function clearSubmitted(activityId: string): void {
     // 静默忽略
   }
 }
+
+/** 成功页摘要在 sessionStorage 中的统一 key */
+export const SUCCESS_SUMMARY_KEY = 'entry_success_summary'
+
+/**
+ * 安全写入成功页摘要。
+ * iOS 无痕模式 / 部分 Android WebView 与微信内核会禁用 sessionStorage，
+ * 直接 setItem 会抛异常并中断提交后的跳转流程，因此统一兜底静默忽略。
+ */
+export function saveSessionSummary(summary: unknown): void {
+  try {
+    sessionStorage.setItem(SUCCESS_SUMMARY_KEY, JSON.stringify(summary))
+  } catch {
+    // 忽略
+  }
+}
+
+/** 安全读取成功页摘要 */
+export function readSessionSummary<T = unknown>(): T | null {
+  try {
+    const raw = sessionStorage.getItem(SUCCESS_SUMMARY_KEY)
+    return raw ? (JSON.parse(raw) as T) : null
+  } catch {
+    return null
+  }
+}

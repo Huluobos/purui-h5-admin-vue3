@@ -53,15 +53,17 @@ export function buildDataQrContentWithOrigin(
 }
 
 /**
- * 解析 H5 基础地址（去掉末尾斜杠 + 部署基础路径）。
+ * 解析 H5 基础地址（只取 origin，不拼后台的 VITE_BASE）。
  * 活动码与数据码共用，避免两处拼接规则漂移。
+ *
+ * 后台部署在 /admin/ 子目录，但 H5 始终在域名根目录（https://huluobos.bond/#/...），
+ * 因此这里绝不能拼 import.meta.env.BASE_URL，否则二维码会错误指向 /admin/#/。
  */
 function resolveH5Base(override?: string): string {
   // 基础地址优先级：override（测试传入）> VITE_H5_BASE_URL > window.location.origin
-  // 生产环境后台可能跑在 3000 端口，而 H5 入口在 443 端口，必须显式配置
   const h5Base = override || (import.meta.env.VITE_H5_BASE_URL as string | undefined)
   const origin = h5Base || (typeof window !== 'undefined' ? window.location.origin : '')
-  return `${origin.replace(/\/$/, '')}${getBaseUrl()}`
+  return origin.replace(/\/$/, '')
 }
 
 /**
@@ -79,16 +81,8 @@ export function buildActivityQrContentWithOrigin(activityId: string, origin?: st
   const envBase = typeof window !== 'undefined'
     ? ((import.meta.env.VITE_H5_BASE_URL as string | undefined) ?? window.location.origin)
     : ''
-  const resolved = (origin ?? envBase).replace(/\/$/, '')
-  const base = `${resolved}${getBaseUrl()}`
+  const base = resolveH5Base(origin ?? envBase)
   return `${base}/#/?activityId=${encodeURIComponent(trimmed)}`
-}
-
-/** 读取部署基础路径（Vite 预注入的 BASE_URL，默认 '/'） */
-function getBaseUrl(): string {
-  // import.meta.env.BASE_URL 在 Vitest/node 环境里为 undefined，兜底到 '/'
-  const raw = import.meta.env.BASE_URL || '/'
-  return raw.replace(/\/$/, '')
 }
 
 /**
